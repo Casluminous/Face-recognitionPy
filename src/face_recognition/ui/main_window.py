@@ -183,7 +183,7 @@ class MainWindow(QMainWindow):
         self.chk_bright.toggled.connect(self._on_bright)
         self.chk_gender.toggled.connect(self._on_gender)
         self.chk_recognition.toggled.connect(self._on_recognition)
-        self.controller.result_ready.connect(self._show_result)
+        self.controller.result_ready.connect(self._on_result)
         self.controller.status_changed.connect(self.status_bar.showMessage)
         self.controller.error.connect(self.status_bar.showMessage)
         self.controller.camera_state.connect(self._on_camera_state)
@@ -283,7 +283,11 @@ class MainWindow(QMainWindow):
                 item.setTextAlignment(Qt.AlignCenter)
                 self.catalog.setItem(i, j, item)
 
-    def _show_result(self, result: FrameResult, fps: float, generation: int) -> None:
+    def _on_result(self, result: FrameResult, fps: float, generation: int) -> None:
+        # A result computed for an older camera/mode session must not repaint
+        # the window (the controller filters these too; this is the UI guard).
+        if generation != self.controller.generation:
+            return
         self.source_view.setPixmap(_to_pixmap(result.display))
         self.result_view.setPixmap(_to_pixmap(result.processed))
         self.btn_snapshot.setEnabled(True)

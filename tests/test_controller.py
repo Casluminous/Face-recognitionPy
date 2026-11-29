@@ -8,15 +8,33 @@ from face_recognition.settings import DEFAULTS
 from face_recognition.ui.controller import AppController
 
 
+def _pump_until(qapp, condition, timeout=5.0):
+    """Deliver queued cross-thread signals; tests run no main event loop."""
+    deadline = time.time() + timeout
+    while not condition() and time.time() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+
+
 @pytest.fixture
 def ctrl(qapp):
     return AppController(AppConfig.reset_for_tests(dict(DEFAULTS)))
 
 
-def test_handle_frame_emits_result_with_generation(ctrl):
+def test_handle_frame_emits_result_with_generation(ctrl, qapp):
+    from face_recognition.ui.workers import InferenceWorker
+
     got = []
     ctrl.result_ready.connect(lambda res, fps, gen: got.append((res, gen)))
-    ctrl.handle_frame(np.zeros((240, 320, 3), np.uint8))
+    ctrl.worker = InferenceWorker(ctrl.processor)
+    ctrl.worker.result_ready.connect(ctrl._on_worker_result)
+    ctrl.worker.start()
+    try:
+        ctrl.handle_frame(np.zeros((240, 320, 3), np.uint8))
+        _pump_until(qapp, lambda: got)
+    finally:
+        ctrl.worker.stop()
+        ctrl.worker = None
     assert len(got) == 1
     assert got[0][1] == ctrl.generation
 

@@ -1,9 +1,9 @@
 """AppController — application logic extracted from the desktop window.
 
 The controller owns the detectors, the recognition stack, the detection
-pipeline, the camera manager and the Qt camera threads. It imports only
-``QtCore`` so the window stays a thin widget/signal shell and this module can
-be driven headless by tests.
+pipeline, the camera manager and the Qt camera/inference threads. It imports
+only ``QtCore`` so the window stays a thin widget/signal shell and this module
+can be driven headless by tests.
 """
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from ..image_io import imread, imwrite
 from ..model_paths import ModelPaths
 from ..processing.export import write_faces_csv
 from ..processing.frames import FrameProcessor, FrameResult
-from ..processing.vision_fps import FpsCalculator
 from ..services.camera import CameraManager
 from ..services.embedding import FaceEmbeddingService
 from ..services.enrollment import EnrollmentService
@@ -33,7 +32,7 @@ from ..services.person_repository import PersonRepository
 from ..services.pipeline import DetectionPipeline
 from ..services.recognition import RecognitionService
 from ..services.update_security import UpdateService
-from .workers import CameraProbe, CameraWorker
+from .workers import CameraProbe, CameraWorker, InferenceContext, InferenceWorker
 
 log = logging.getLogger(__name__)
 
@@ -43,20 +42,24 @@ _PROBE_WAIT_MS = 3000
 # Probes that outlived the bounded wait. They are kept referenced here so a
 # running QThread is never destroyed mid-run (that is what aborts the process).
 _LIVE_PROBES: list[CameraProbe] = []
-# Last-chance, exit-time bound for those probes. Python clears module globals
+# Capture/inference workers whose ``stop()`` was bounded and returned while the
+# thread was still finishing. Same rule as probes: never drop the last reference
+# to a running QThread.
+_LIVE_WORKERS: list[CameraWorker | InferenceWorker] = []
+# Last-chance, exit-time bound for those threads. Python clears module globals
 # before Qt destroys its wrappers, so a module-level reference alone is not
-# enough; this hook runs early enough to let the probe finish first.
+# enough; this hook runs early enough to let them finish first.
 _EXIT_WAIT_MS = 5000
 
 
-def _join_live_probes() -> None:
-    """Wait (bounded) for probes that outlived :meth:`AppController.close`."""
-    for probe in _LIVE_PROBES:
-        if probe.isRunning():
-            probe.wait(_EXIT_WAIT_MS)
+def _join_live_threads() -> None:
+    """Wait (bounded) for threads that outlived :meth:`AppController.close`."""
+    for thread in (*_LIVE_WORKERS, *_LIVE_PROBES):
+        if thread.isRunning():
+            thread.wait(_EXIT_WAIT_MS)
 
 
-atexit.register(_join_live_probes)
+atexit.register(_join_live_threads)
 
 
 class AppController(QObject):
@@ -82,12 +85,15 @@ class AppController(QObject):
         self.camera_on = False
         self.last_result: FrameResult | None = None
         self._frame_no = 0
-        self._frame_errors = 0
         self._bright = False
         self._gender = False
         self._recognition = True
         self._adaptive = True
-        self.worker: CameraWorker | None = None
+        # Set while stop_camera() retires the current inference session, so the
+        # worker's own ``finished`` signal is not reported as a spontaneous stop.
+        self._stop_requested = False
+        self.worker: InferenceWorker | None = None
+        self._camera_worker: CameraWorker | None = None
         self._probe: CameraProbe | None = None
 
         self.mp = ModelPaths.resolve(self.cfg.yolo_model_file)
@@ -139,7 +145,6 @@ class AppController(QObject):
         self.processor = FrameProcessor(self.pipeline, self.face_service, self.cfg,
                                         recognition=self._recognition_service)
         self.camera = CameraManager(self.cfg)
-        self.fps = FpsCalculator(self.cfg.fps_smoothing)
         self.updater = UpdateService(self.cfg)
 
     # ---- service accessors ----
@@ -185,42 +190,64 @@ class AppController(QObject):
 
     # ---- camera capture ----
     def start_camera(self, index: int) -> bool:
-        """Open ``index`` and start the capture worker. False when it fails."""
+        """Open ``index`` and start capture plus inference. False when it fails."""
         if self.camera_on:
             return True
         if not self.camera.open(index):
             self.status_changed.emit("Failed to open camera")
             return False
+        # Every start is a new session: results from the previous one must not
+        # reach the window after a stop→start cycle.
+        self.generation += 1
+        self._stop_requested = False
         self.processor.reset()
-        self.fps.reset()
         self.camera.set_adaptive(self._adaptive)
-        worker = CameraWorker(self.camera)
-        worker.frame_ready.connect(self._on_camera_frame)
-        self.worker = worker
-        worker.start()
+        inference = InferenceWorker(self.processor)
+        inference.result_ready.connect(self._on_worker_result)
+        inference.error.connect(self._on_worker_error)
+        inference.finished.connect(self._on_worker_finished)
+        self.worker = inference
+        inference.start()
         self.camera_on = True
         self._frame_no = 0
-        self._frame_errors = 0
+        capture = CameraWorker(self.camera)
+        capture.frame_ready.connect(self._on_camera_frame)
+        self._camera_worker = capture
+        capture.start()
         self.camera_state.emit(True)
         return True
 
     def stop_camera(self) -> None:
         """Stop capture, release the device and retire the current generation."""
         self.camera_on = False
-        worker, self.worker = self.worker, None
+        self._stop_requested = True
+        capture, self._camera_worker = self._camera_worker, None
+        if capture is not None:
+            capture.stop()
+            self._retire_thread(capture)
+        worker = self.worker
         if worker is not None:
             worker.stop()
+            self._retire_thread(worker)
+        self.worker = None
         self.camera.close()
         self.generation += 1
         self.camera_state.emit(False)
 
+    def _retire_thread(self, thread: CameraWorker | InferenceWorker) -> None:
+        """Keep a reference to a thread that outlived its bounded ``stop()``."""
+        if thread.isFinished():
+            return
+        _LIVE_WORKERS.append(thread)
+        log.warning("worker still running after stop; keeping it alive")
+
     def _on_camera_frame(self, frame: np.ndarray) -> None:
-        """Process one live frame; frames queued after ``stop_camera`` are dropped.
+        """Submit one live frame to inference; frames queued after stop are dropped.
 
         The busy flag belongs to the worker that emitted the frame. After a
-        stop→restart a stale frame must therefore release *that* worker, not
-        ``self.worker`` (which is already the new one); the sender is looked up
-        for exactly that reason.
+        stop→restart a stale frame must therefore release *that* worker, not the
+        current capture worker (``self._camera_worker``); the sender is looked
+        up for exactly that reason.
         """
         worker = self.sender()
         try:
@@ -231,27 +258,49 @@ class AppController(QObject):
                 worker.release()
 
     def handle_frame(self, frame: np.ndarray) -> None:
-        """Process one frame synchronously on the UI thread and publish it."""
-        try:
-            self._frame_no += 1
-            fps = self.fps.update()
-            result = self.processor.process(frame, self._frame_no, self._bright, self._gender,
-                                            recognition_on=self._recognition)
-            self.last_result = result
-            self.result_ready.emit(result, fps, self.generation)
-        except Exception as e:
-            # One bad frame must not flood stderr every frame or freeze the UI.
-            self._frame_errors += 1
-            if self._frame_errors == 1:
-                log.exception("frame processing failed")
-            self.error.emit(f"Processing error: {e}")
+        """Submit one frame to the inference worker and return immediately.
+
+        Processing happens on the worker thread; the result arrives through
+        ``result_ready`` (``_on_worker_result``) on the UI thread. Without a
+        live inference worker (camera off, or a unit test that never started
+        one) this is a no-op.
+        """
+        worker = self.worker
+        if not isinstance(worker, InferenceWorker):
+            return
+        ctx = InferenceContext(self._frame_no, self._bright, self._gender,
+                               self._recognition, self.generation)
+        worker.submit(frame, ctx)
+        self._frame_no += 1
+
+    # ---- inference results (worker thread → UI thread) ----
+    def _on_worker_result(self, result: FrameResult | None, fps: float,
+                          generation: int) -> None:
+        """Publish a result unless its session has already been retired."""
+        if generation != self.generation:
+            return
+        self.last_result = result
+        self.result_ready.emit(result, fps, generation)
+
+    def _on_worker_error(self, message: str) -> None:
+        """Surface an inference failure; the worker keeps running the next frame."""
+        self.status_changed.emit(f"Inference error: {message}")
+        self.error.emit(message)
+
+    def _on_worker_finished(self) -> None:
+        """Report an inference thread that ended on its own (not via stop_camera)."""
+        worker = self.sender()
+        if worker is not None and worker is not self.worker:
+            return  # a previous session's thread finally finished
+        if self._stop_requested:
+            return  # stop_camera() asked for it
+        self.status_changed.emit("Inference stopped")
 
     # ---- one-shot operations ----
     def process_image(self, path: Path) -> bool:
-        """Process a still image. False when the file cannot be decoded."""
+        """Process a still image synchronously. False when it cannot be decoded."""
         if self.camera_on:
             self.stop_camera()
-        self._frame_errors = 0
         img = imread(path)
         if img is None:
             return False
@@ -290,14 +339,11 @@ class AppController(QObject):
         return root / path
 
     def close(self) -> None:
-        """Release camera, models and the probe thread so the process can exit."""
+        """Release camera, inference worker, models and the probe thread."""
         if self._closed:
             return
         self._closed = True
-        self.camera_on = False
-        worker, self.worker = self.worker, None
-        if worker is not None:
-            worker.stop()
+        self.stop_camera()
         if self.camera_probe_running:
             probe = self._probe
             if probe is not None and probe.isRunning():
