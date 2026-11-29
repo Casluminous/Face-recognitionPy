@@ -1,5 +1,6 @@
 # tests/test_ui_responsiveness.py
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -136,3 +137,59 @@ def test_close_stops_worker_and_camera(ctrl):
     ctrl.start_camera(0)
     ctrl.close()
     assert ctrl.worker is None or ctrl.worker.isFinished()
+
+
+class _RetainedBusyWorker:
+    """Stand-in for an inference thread whose bounded ``stop()`` timed out."""
+
+    def isFinished(self):
+        return False
+
+    def isRunning(self):
+        return True
+
+    def wait(self, ms=None):
+        return False
+
+
+class _RetainedFinishedWorker:
+    """Stand-in for a retained inference thread that has since finished."""
+
+    def isFinished(self):
+        return True
+
+    def isRunning(self):
+        return False
+
+
+def test_retained_inference_worker_blocks_new_work(ctrl):
+    from face_recognition.ui import controller as controller_module
+
+    busy = _RetainedBusyWorker()
+    statuses = []
+    ctrl.status_changed.connect(statuses.append)
+    controller_module._LIVE_WORKERS.append(busy)
+    try:
+        assert ctrl.start_camera(0) is False
+        assert ctrl.camera_on is False
+        assert ctrl.worker is None
+        assert ctrl.process_image(Path("missing.jpg")) is False
+    finally:
+        controller_module._LIVE_WORKERS.remove(busy)
+    assert len(statuses) == 2
+    assert all("still busy" in s for s in statuses)
+    ctrl.close()
+
+
+def test_retained_finished_worker_is_reaped(ctrl):
+    from face_recognition.ui import controller as controller_module
+
+    finished = _RetainedFinishedWorker()
+    controller_module._LIVE_WORKERS.append(finished)
+    try:
+        assert ctrl._reap_retained_inference(0) is True
+        assert finished not in controller_module._LIVE_WORKERS
+    finally:
+        if finished in controller_module._LIVE_WORKERS:
+            controller_module._LIVE_WORKERS.remove(finished)
+    ctrl.close()

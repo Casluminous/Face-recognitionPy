@@ -11,6 +11,7 @@ import atexit
 import logging
 import os
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -46,6 +47,8 @@ _LIVE_PROBES: list[CameraProbe] = []
 # thread was still finishing. Same rule as probes: never drop the last reference
 # to a running QThread.
 _LIVE_WORKERS: list[CameraWorker | InferenceWorker] = []
+# Shown when a retired inference thread still owns the processor.
+_INFERENCE_BUSY = "Inference still busy — try again in a moment"
 # Last-chance, exit-time bound for those threads. Python clears module globals
 # before Qt destroys its wrappers, so a module-level reference alone is not
 # enough; this hook runs early enough to let them finish first.
@@ -193,6 +196,9 @@ class AppController(QObject):
         """Open ``index`` and start capture plus inference. False when it fails."""
         if self.camera_on:
             return True
+        if not self._reap_retained_inference():
+            self.status_changed.emit(_INFERENCE_BUSY)
+            return False
         if not self.camera.open(index):
             self.status_changed.emit("Failed to open camera")
             return False
@@ -240,6 +246,29 @@ class AppController(QObject):
             return
         _LIVE_WORKERS.append(thread)
         log.warning("worker still running after stop; keeping it alive")
+
+    def _reap_retained_inference(self, wait_ms: int = 2000) -> bool:
+        """Wait (bounded) for retired inference workers; False if one still runs.
+
+        A thread whose ``stop()`` timed out keeps calling ``processor.process``
+        until it returns, and ``FrameProcessor`` is not thread-safe. A new
+        session (or ``process_image``) must therefore not reuse the processor
+        while one of those threads is alive. Finished entries are pruned; only
+        inference threads are waited for (capture threads do not own the
+        processor).
+        """
+        deadline = time.monotonic() + wait_ms / 1000.0
+        busy = False
+        for thread in list(_LIVE_WORKERS):
+            if not thread.isFinished() and not isinstance(thread, CameraWorker):
+                remaining_ms = int((deadline - time.monotonic()) * 1000)
+                if remaining_ms > 0:
+                    thread.wait(remaining_ms)
+            if thread.isFinished():
+                _LIVE_WORKERS.remove(thread)
+            elif not isinstance(thread, CameraWorker):
+                busy = True
+        return not busy
 
     def _on_camera_frame(self, frame: np.ndarray) -> None:
         """Submit one live frame to inference; frames queued after stop are dropped.
@@ -295,12 +324,23 @@ class AppController(QObject):
         if self._stop_requested:
             return  # stop_camera() asked for it
         self.status_changed.emit("Inference stopped")
+        # The thread died unexpectedly: leave the UI in a consistent stopped
+        # state instead of submitting frames to a finished worker.
+        self.stop_camera()
 
     # ---- one-shot operations ----
     def process_image(self, path: Path) -> bool:
         """Process a still image synchronously. False when it cannot be decoded."""
+        if not self._reap_retained_inference():
+            self.status_changed.emit(_INFERENCE_BUSY)
+            return False
         if self.camera_on:
             self.stop_camera()
+            # stop_camera() may have timed out and retained a busy inference
+            # thread; do not touch the processor while it is still running.
+            if not self._reap_retained_inference():
+                self.status_changed.emit(_INFERENCE_BUSY)
+                return False
         img = imread(path)
         if img is None:
             return False
