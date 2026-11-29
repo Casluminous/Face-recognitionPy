@@ -7,6 +7,7 @@ be driven headless by tests.
 """
 from __future__ import annotations
 
+import atexit
 import logging
 import os
 import sys
@@ -39,7 +40,23 @@ log = logging.getLogger(__name__)
 # ``close`` waits for camera discovery before letting the process exit: a
 # QThread still running when the interpreter tears down aborts the process.
 _PROBE_WAIT_MS = 3000
-_PROBE_GRACE_MS = 7000
+# Probes that outlived the bounded wait. They are kept referenced here so a
+# running QThread is never destroyed mid-run (that is what aborts the process).
+_LIVE_PROBES: list[CameraProbe] = []
+# Last-chance, exit-time bound for those probes. Python clears module globals
+# before Qt destroys its wrappers, so a module-level reference alone is not
+# enough; this hook runs early enough to let the probe finish first.
+_EXIT_WAIT_MS = 5000
+
+
+def _join_live_probes() -> None:
+    """Wait (bounded) for probes that outlived :meth:`AppController.close`."""
+    for probe in _LIVE_PROBES:
+        if probe.isRunning():
+            probe.wait(_EXIT_WAIT_MS)
+
+
+atexit.register(_join_live_probes)
 
 
 class AppController(QObject):
@@ -93,34 +110,50 @@ class AppController(QObject):
                 self.face_service = None
 
         # Optional recognition stack: YOLO/SSD detection + SFace embedding + SQLite.
+        # The service instances are private; ``people_repo()``, ``recognition()``
+        # and ``enrollment()`` below are the read-only accessors.
         self.embedder: FaceEmbeddingService | None = None
-        self.people_repo: PersonRepository | None = None
-        self.recognition: RecognitionService | None = None
-        self.enrollment: EnrollmentService | None = None
+        self._people_repo: PersonRepository | None = None
+        self._recognition_service: RecognitionService | None = None
+        self._enrollment: EnrollmentService | None = None
         if self.cfg.recognition_enabled and self.mp.has_sface():
             try:
                 self.embedder = FaceEmbeddingService(self.mp.sface_path, self.cfg)
                 if self.embedder.available:
                     db_path = self._runtime_path(self.cfg.recognition_db_path)
                     people_dir = self._runtime_path(self.cfg.recognition_people_dir)
-                    self.people_repo = PersonRepository(db_path, people_dir)
-                    self.recognition = RecognitionService(self.embedder, self.people_repo, self.cfg)
+                    self._people_repo = PersonRepository(db_path, people_dir)
+                    self._recognition_service = RecognitionService(
+                        self.embedder, self._people_repo, self.cfg)
                     detector = self.yolo or self.ssd or self.haar
-                    self.enrollment = EnrollmentService(
-                        self.people_repo, self.embedder, detector, self.cfg)
+                    self._enrollment = EnrollmentService(
+                        self._people_repo, self.embedder, detector, self.cfg)
             except Exception as e:  # noqa: BLE001 - keep app usable when a model/backend is missing
                 log.warning("recognition disabled: %s", e)
                 self.embedder = None
-                self.people_repo = None
-                self.recognition = None
-                self.enrollment = None
+                self._people_repo = None
+                self._recognition_service = None
+                self._enrollment = None
 
         self.pipeline = DetectionPipeline(self.yolo, self.ssd, self.haar, cfg=self.cfg)
         self.processor = FrameProcessor(self.pipeline, self.face_service, self.cfg,
-                                        recognition=self.recognition)
+                                        recognition=self._recognition_service)
         self.camera = CameraManager(self.cfg)
         self.fps = FpsCalculator(self.cfg.fps_smoothing)
         self.updater = UpdateService(self.cfg)
+
+    # ---- service accessors ----
+    def people_repo(self) -> PersonRepository | None:
+        """Enrolled-people repository, or None when recognition is unavailable."""
+        return self._people_repo
+
+    def recognition(self) -> RecognitionService | None:
+        """1:N recognition service, or None when recognition is unavailable."""
+        return self._recognition_service
+
+    def enrollment(self) -> EnrollmentService | None:
+        """Enrollment service, or None when recognition is unavailable."""
+        return self._enrollment
 
     # ---- options ----
     def set_options(self, bright: bool, gender: bool, recognition: bool) -> None:
@@ -129,8 +162,8 @@ class AppController(QObject):
         self._gender = gender
         self._recognition = recognition
         self.pipeline.set_bright_light_mode(bright)
-        if not recognition and self.recognition is not None:
-            self.recognition.invalidate()
+        if not recognition and self._recognition_service is not None:
+            self._recognition_service.invalidate()
 
     def set_adaptive(self, enabled: bool) -> None:
         """Keep the exposure-assist flag for the next camera start."""
@@ -182,13 +215,19 @@ class AppController(QObject):
         self.camera_state.emit(False)
 
     def _on_camera_frame(self, frame: np.ndarray) -> None:
-        """Process one live frame; frames queued after ``stop_camera`` are dropped."""
+        """Process one live frame; frames queued after ``stop_camera`` are dropped.
+
+        The busy flag belongs to the worker that emitted the frame. After a
+        stop→restart a stale frame must therefore release *that* worker, not
+        ``self.worker`` (which is already the new one); the sender is looked up
+        for exactly that reason.
+        """
+        worker = self.sender()
         try:
             if self.camera_on:
                 self.handle_frame(frame)
         finally:
-            worker = self.worker
-            if worker is not None:
+            if isinstance(worker, CameraWorker):
                 worker.release()
 
     def handle_frame(self, frame: np.ndarray) -> None:
@@ -260,13 +299,15 @@ class AppController(QObject):
         if worker is not None:
             worker.stop()
         if self.camera_probe_running:
-            self._probe.wait(_PROBE_WAIT_MS)
-            if self._probe.isRunning():
-                # Camera enumeration can exceed the nominal bound (driver
-                # timeouts); a QThread still running at interpreter exit aborts
-                # the process, so give the probe a bounded grace period.
-                log.warning("camera probe still running after %d ms", _PROBE_WAIT_MS)
-                self._probe.wait(_PROBE_GRACE_MS)
+            probe = self._probe
+            if probe is not None and probe.isRunning():
+                probe.wait(_PROBE_WAIT_MS)
+                if probe.isRunning():
+                    # Never drop the last reference to a running QThread: its
+                    # destructor while running is what aborts the process.
+                    _LIVE_PROBES.append(probe)
+                    log.warning("camera probe still running after %d ms; keeping it alive",
+                                _PROBE_WAIT_MS)
         self._probe = None
         self.camera.close()
         self.pipeline.close()

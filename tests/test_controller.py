@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import pytest
 
@@ -55,3 +57,70 @@ def test_main_window_uses_controller(qapp):
     assert isinstance(w.controller, AppController)
     assert not hasattr(w, "yolo")      # service creation đã rời khỏi window
     w.close()
+
+
+# ---- fix round 1 regressions ----
+def test_service_accessors_are_read_only_methods(ctrl):
+    for name in ("people_repo", "recognition", "enrollment"):
+        assert callable(getattr(ctrl, name)), f"{name} must be a method"
+    assert ctrl.people_repo() is ctrl._people_repo
+    assert ctrl.recognition() is ctrl._recognition_service
+    assert ctrl.enrollment() is ctrl._enrollment
+
+
+def test_close_stays_bounded_and_keeps_a_running_probe_alive(monkeypatch, ctrl):
+    from PySide6.QtCore import QThread
+
+    from face_recognition.ui import controller as controller_module
+
+    class SlowProbe(QThread):
+        def run(self):
+            time.sleep(1.0)
+
+    probe = SlowProbe()
+    probe.start()
+    deadline = time.monotonic() + 5
+    while not probe.isRunning() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert probe.isRunning()
+    ctrl._probe = probe
+    monkeypatch.setattr(controller_module, "_PROBE_WAIT_MS", 10)
+    started = time.monotonic()
+    try:
+        ctrl.close()
+        elapsed = time.monotonic() - started
+        assert elapsed < 0.5                      # no second/grace wait: close is bounded
+        assert probe in controller_module._LIVE_PROBES   # running QThread kept referenced
+    finally:
+        probe.wait(5000)
+        if probe in controller_module._LIVE_PROBES:
+            controller_module._LIVE_PROBES.remove(probe)
+
+
+def test_stale_queued_frame_releases_its_own_worker(ctrl):
+    from face_recognition.ui.workers import CameraWorker
+
+    class DummyManager:
+        def start_capture(self, handler):
+            return True
+
+        def stop(self):
+            pass
+
+    class TrackingWorker(CameraWorker):
+        def __init__(self):
+            super().__init__(DummyManager())
+            self.releases = 0
+
+        def release(self):
+            self.releases += 1
+            super().release()
+
+    ctrl.camera_on = True
+    old_worker = TrackingWorker()
+    new_worker = TrackingWorker()
+    ctrl.worker = new_worker
+    old_worker.frame_ready.connect(ctrl._on_camera_frame)
+    old_worker.frame_ready.emit(np.zeros((60, 80, 3), np.uint8))
+    assert old_worker.releases == 1     # the emitting worker clears its own busy flag
+    assert new_worker.releases == 0     # the restarted worker is not touched

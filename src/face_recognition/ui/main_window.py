@@ -151,12 +151,12 @@ class MainWindow(QMainWindow):
         self.chk_bright.setChecked(self.prefs.get_bool("bright_light_mode_enabled", True))
         self.chk_gender.setChecked(self.prefs.get_bool("gender_recognition_enabled", False))
         self.chk_recognition.setChecked(
-            self.controller.recognition is not None
+            self.controller.recognition() is not None
             and self.prefs.get_bool("face_recognition_enabled", True))
-        self.chk_recognition.setEnabled(self.controller.recognition is not None)
-        self.btn_enroll.setEnabled(self.controller.enrollment is not None
-                                   and self.controller.enrollment.available)
-        self.btn_people.setEnabled(self.controller.people_repo is not None)
+        self.chk_recognition.setEnabled(self.controller.recognition() is not None)
+        enrollment = self.controller.enrollment()
+        self.btn_enroll.setEnabled(enrollment is not None and enrollment.available)
+        self.btn_people.setEnabled(self.controller.people_repo() is not None)
         for c in (self.chk_adaptive, self.chk_bright, self.chk_gender, self.chk_recognition):
             opts.addWidget(c)
         opts.addStretch(1)
@@ -244,23 +244,27 @@ class MainWindow(QMainWindow):
         self.btn_camera.setText("Stop Camera" if running else "Start Camera")
 
     def open_enroll(self) -> None:
-        if self.controller.enrollment is None:
+        enrollment = self.controller.enrollment()
+        if enrollment is None:
             self.status_bar.showMessage("Face recognition is unavailable (missing SFace model)")
             return
-        dialog = EnrollDialog(self.controller.enrollment, self)
+        dialog = EnrollDialog(enrollment, self)
         if dialog.exec():
-            if self.controller.recognition is not None:
-                self.controller.recognition.invalidate()
+            recognition = self.controller.recognition()
+            if recognition is not None:
+                recognition.invalidate()
             self.status_bar.showMessage("Đã lưu người mới")
 
     def open_people(self) -> None:
-        if self.controller.enrollment is None:
+        enrollment = self.controller.enrollment()
+        if enrollment is None:
             self.status_bar.showMessage("Face recognition is unavailable")
             return
-        dialog = PeopleDialog(self.controller.enrollment, self)
+        dialog = PeopleDialog(enrollment, self)
         dialog.exec()
-        if self.controller.recognition is not None and dialog.changed:
-            self.controller.recognition.invalidate()
+        recognition = self.controller.recognition()
+        if recognition is not None and dialog.changed:
+            recognition.invalidate()
 
     def _refresh_catalog(self, rows: list[FaceRow], engine: str) -> None:
         key = tuple((r.track_id, r.person_name, r.person_code, r.gender_label, r.gender_pct,
