@@ -95,7 +95,8 @@
 
 ### Model
 
-- Detector: `data/models/face/yolov8n-face.onnx` (đã có).
+- Detector mặc định: `data/models/face/yolov11n-face.onnx`.
+- Fallback: `data/models/face/yolov8n-face.onnx` (đổi `yolo.model.file` để rollback).
 - Embedding: `data/models/recognition/face_recognition_sface_2021dec.onnx`.
 - Nguồn model: OpenCV Zoo, model SFace 2021dec.
 - Load bằng `cv2.FaceRecognizerSF.create(model_path, "")`.
@@ -106,7 +107,7 @@
 - Nếu detector trả về 5 landmark (YOLO keypoint model hoặc detector khác), tạo face row 15 phần tử:
   `[x, y, w, h, lx1, ly1, ..., lx5, ly5]`
 - Gọi `FaceRecognizerSF.alignCrop(image, face_row)` để có ảnh 112×112.
-- Model YOLOv8-face hiện tại chỉ trả bbox, nên mặc định:
+- Các model YOLO11/YOLOv8-face hiện tại chỉ trả bbox, nên mặc định:
   - Crop vuông quanh bbox, padding 30%.
   - Resize về 112×112.
   - Vẫn tạo embedding nhưng đánh dấu `alignment=fallback`.

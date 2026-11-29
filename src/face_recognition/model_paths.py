@@ -9,7 +9,8 @@ GENDER_DIR = Path("data") / "models" / "gender"
 RECOGNITION_DIR = Path("data") / "models" / "recognition"
 HAAR_DIR = Path("data") / "haarcascade"
 
-YOLO_FILE = "yolov8n-face.onnx"
+YOLO_FILE = "yolov11n-face.onnx"
+YOLO_FALLBACK_FILE = "yolov8n-face.onnx"
 SSD_MODEL = "res10_300x300_ssd_iter_140000.caffemodel"
 SSD_CONFIG = "deploy.prototxt"
 GENDER_MODEL = "gender_net.caffemodel"
@@ -19,11 +20,13 @@ HAAR_FILE = "haarcascade_frontalface_default.xml"
 
 
 class ModelPaths:
-    def __init__(self, base: Path):
+    def __init__(self, base: Path, yolo_file: str = YOLO_FILE):
         self.base = base
+        self.yolo_file = yolo_file
 
     @classmethod
-    def resolve(cls) -> "ModelPaths":
+    def resolve(cls, yolo_file: str | None = None) -> "ModelPaths":
+        requested = yolo_file or YOLO_FILE
         candidates: list[Path] = []
         # PyInstaller one-file: data bundled into _MEIPASS, exe dir for external data
         meipass = getattr(sys, "_MEIPASS", None)
@@ -40,17 +43,22 @@ class ModelPaths:
             candidates.append(parent / "data")
             candidates.append(parent / "app" / "data")
         for c in candidates:
-            if cls._has_complete(c):
-                return cls(c)
+            if cls._has_complete(c, requested):
+                return cls(c, requested)
+        # Safe rollback: if the configured model is absent, use the old YOLOv8 model.
+        if requested != YOLO_FALLBACK_FILE:
+            for c in candidates:
+                if cls._has_complete(c, YOLO_FALLBACK_FILE):
+                    return cls(c, YOLO_FALLBACK_FILE)
         for c in candidates:
             if c.is_dir():
-                return cls(c)
-        return cls(Path.cwd() / "data")
+                return cls(c, requested)
+        return cls(Path.cwd() / "data", requested)
 
     @staticmethod
-    def _has_complete(d: Path) -> bool:
+    def _has_complete(d: Path, yolo_file: str = YOLO_FILE) -> bool:
         files = [
-            d / "models" / "face" / YOLO_FILE,
+            d / "models" / "face" / yolo_file,
             d / "models" / "face" / SSD_MODEL,
             d / "models" / "face" / SSD_CONFIG,
             d / "models" / "gender" / GENDER_MODEL,
@@ -60,7 +68,7 @@ class ModelPaths:
         return all(f.is_file() for f in files)
 
     @property
-    def yolo_path(self) -> Path: return self.base / "models" / "face" / YOLO_FILE
+    def yolo_path(self) -> Path: return self.base / "models" / "face" / self.yolo_file
     @property
     def ssd_model_path(self) -> Path: return self.base / "models" / "face" / SSD_MODEL
     @property

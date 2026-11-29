@@ -2,7 +2,8 @@
 
 Port 100% từ `Face-Recognition` Java (JavaFX + OpenCV + ONNX Runtime) sang Python.
 
-Bản Java: **1.2.4** — YOLOv8-face + SSD ResNet-10 + Haar fallback, gender classification,
+Bản Java gốc: **1.2.4** — YOLOv8-face + SSD ResNet-10 + Haar fallback.
+Bản Python: **YOLO11-face** + YOLOv8-face fallback, SSD ResNet-10 + Haar fallback, gender classification,
 tracking, adaptive exposure, updater SHA-256/Authenticode.
 
 ## Cấu trúc
@@ -26,6 +27,33 @@ config/application.properties  # copy từ bản Java
 ```
 
 Models dùng chung với bản Java (`C:\Users\steal\Face-Recognition\data` tự nhận qua `ModelPaths.resolve()`).
+
+## YOLO11-face và rollback
+
+Model mặc định là `yolov11n-face.onnx` (YOLO11n, một lớp `face`, train trên WIDER FACE):
+
+```text
+https://github.com/akanametov/yolo-face/releases/tag/1.0.0
+```
+
+Weights thuộc AGPL-3.0; WIDER FACE là dataset nghiên cứu phi thương mại.
+
+Cấu hình trong `config/application.properties`:
+
+```properties
+yolo.model.file=yolov11n-face.onnx
+yolo.preferred=true
+```
+
+Để quay lại model cũ mà không sửa code, đổi thành:
+
+```properties
+yolo.model.file=yolov8n-face.onnx
+yolo.preferred=false
+```
+
+File `yolov8n-face.onnx` vẫn được giữ trong `data/models/face`. Nếu model mới thiếu,
+`ModelPaths` tự fallback về YOLOv8. Engine label (`YOLO11` / `YOLOv8`) được suy ra từ tên file.
 
 ## Chạy
 

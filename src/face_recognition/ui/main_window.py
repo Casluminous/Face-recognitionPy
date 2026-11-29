@@ -158,7 +158,7 @@ class MainWindow(QMainWindow):
         self.resize(int(self.prefs.get_float("window_width", 1120)),
                     int(self.prefs.get_float("window_height", 720)))
 
-        self.mp = ModelPaths.resolve()
+        self.mp = ModelPaths.resolve(self.cfg.yolo_model_file)
         self.yolo = YoloFaceDetector(self.mp.yolo_path, self.cfg.yolo_confidence, self.cfg.yolo_nms) if self.mp.has_yolo() else None
         if self.yolo is not None and not self.yolo.is_available():
             self.yolo = None

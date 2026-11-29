@@ -28,6 +28,8 @@ _DEFAULTS: dict[str, str] = {
     "detection.small.face.ratio": "0.045",
     "yolo.confidence.threshold": "0.65",
     "yolo.nms.threshold": "0.45",
+    "yolo.model.file": "yolov11n-face.onnx",
+    "yolo.preferred": "true",
     "yolo.failures.before.cooldown": "3",
     "yolo.cooldown.frames": "24",
     "ssd.confidence.threshold": "0.60",
@@ -221,6 +223,10 @@ class AppConfig:
     def yolo_confidence(self) -> float: return self.get_float("yolo.confidence.threshold", 0.65)
     @property
     def yolo_nms(self) -> float: return self.get_float("yolo.nms.threshold", 0.45)
+    @property
+    def yolo_model_file(self) -> str: return self.get_string("yolo.model.file", "yolov11n-face.onnx")
+    @property
+    def yolo_preferred(self) -> bool: return self.get_bool("yolo.preferred", True)
     @property
     def yolo_failures_before_cooldown(self) -> int: return self.get_int("yolo.failures.before.cooldown", 3)
     @property

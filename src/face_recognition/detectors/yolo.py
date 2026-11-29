@@ -1,4 +1,4 @@
-"""YOLOv8-face detector — port of YoloFaceDetector.java."""
+"""YOLO11-face detector with YOLOv8-face fallback (port of YoloFaceDetector.java)."""
 from __future__ import annotations
 
 import logging
@@ -14,6 +14,16 @@ log = logging.getLogger(__name__)
 INPUT_SIZE = (640, 640)
 
 
+def infer_engine_name(model_path: str | Path) -> str:
+    """Keep UI/CSV labels correct when switching between model generations."""
+    name = Path(model_path).name.lower()
+    if "yolov11" in name or "yolo11" in name:
+        return "YOLO11"
+    if "yolov8" in name:
+        return "YOLOv8"
+    return "YOLO"
+
+
 def _clamp_rect(x: float, y: float, w: float, h: float, W: int, H: int):
     x = min(max(x, 0), W - 1)
     y = min(max(y, 0), H - 1)
@@ -23,12 +33,14 @@ def _clamp_rect(x: float, y: float, w: float, h: float, W: int, H: int):
 
 
 class YoloFaceDetector(FaceDetector):
-    ENGINE = "YOLOv8"
+    ENGINE = "YOLO11"
 
-    def __init__(self, model_path: str | Path, confidence: float = 0.65, nms: float = 0.45):
+    def __init__(self, model_path: str | Path, confidence: float = 0.65, nms: float = 0.45,
+                 engine: str | None = None):
         self.model_path = Path(model_path)
         self._conf = float(confidence)
         self._nms = float(nms)
+        self._engine = engine or infer_engine_name(self.model_path)
         self._session = None
         self._input_name = None
         if not str(model_path).strip() or not self.model_path.is_file():
@@ -49,7 +61,7 @@ class YoloFaceDetector(FaceDetector):
             log.error("Failed to load YOLO model: %s", e)
             self._session = None
 
-    def name(self) -> str: return self.ENGINE
+    def name(self) -> str: return self._engine
     def is_available(self) -> bool: return self._session is not None
     def confidence_threshold(self) -> float: return self._conf
 
@@ -73,8 +85,8 @@ class YoloFaceDetector(FaceDetector):
             data = data[0]  # (C,N) or (N,C)
         if data.ndim != 2:
             return []
-        # YOLOv8n-face: (16,8400) or (8400,16)
-        transposed = data.shape[0] > 8000  # (8400,16) -> True
+        # YOLO11n-face / YOLOv8n-face: (5,8400) or (8400,5); 15 channels if landmarks.
+        transposed = data.shape[0] > 8000  # (8400,15) -> True
         if transposed:
             num_pred, num_chan = data.shape
         else:
@@ -114,7 +126,7 @@ class YoloFaceDetector(FaceDetector):
         for idx in np.asarray(indices).flatten():
             b = boxes[int(idx)]
             x, y, w, h = _clamp_rect(b[0], b[1], b[2], b[3], W, H)
-            out.append(FaceDetection(x, y, w, h, lms_list[int(idx)], float(confs[int(idx)]), self.ENGINE))
+            out.append(FaceDetection(x, y, w, h, lms_list[int(idx)], float(confs[int(idx)]), self._engine))
         return out
 
     def close(self) -> None:

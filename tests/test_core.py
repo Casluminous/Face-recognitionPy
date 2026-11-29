@@ -1,6 +1,8 @@
 import numpy as np
 
 from face_recognition.config import AppConfig
+from face_recognition.detectors.yolo import infer_engine_name
+from face_recognition.model_paths import ModelPaths
 from face_recognition.models import FaceDetection
 from face_recognition.processing.vision_fps import FpsCalculator, is_likely_overexposed
 from face_recognition.services.gender import GenderCacheManager, classify
@@ -63,6 +65,8 @@ def test_overexposure_and_fps():
 def test_config_defaults():
     cfg = AppConfig.reset_for_tests({})
     assert cfg.yolo_confidence == 0.65
+    assert cfg.yolo_model_file == "yolov11n-face.onnx"
+    assert cfg.yolo_preferred is True
     assert cfg.gender_min_confidence == 0.70
     assert cfg.tracker_iou == 0.45
     assert cfg.gender_min_votes == 3
@@ -72,6 +76,29 @@ def test_config_defaults():
     assert cfg.tracker_center_match == 0.90
     assert cfg.tracker_center_merge == 0.60
     assert cfg.detection_nms_iou == 0.45
+
+
+def test_yolo_model_selection_and_engine_labels(tmp_path):
+    mp = ModelPaths(tmp_path, "yolov11n-face.onnx")
+    assert mp.yolo_path == tmp_path / "models" / "face" / "yolov11n-face.onnx"
+    assert infer_engine_name("yolov11n-face.onnx") == "YOLO11"
+    assert infer_engine_name("yolov8n-face.onnx") == "YOLOv8"
+    assert infer_engine_name("custom-face.onnx") == "YOLO"
+
+
+def test_pipeline_uses_detector_engine_label():
+    class FakeYolo:
+        def is_available(self): return True
+        def name(self): return "YOLO11"
+        def detect(self, _frame):
+            return [FaceDetection(10, 10, 50, 50, [], 0.9, self.name())]
+        def close(self): pass
+
+    cfg = AppConfig.reset_for_tests({})
+    pipe = DetectionPipeline(yolo=FakeYolo(), cfg=cfg)
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    dets, label, _conf = pipe._try_yolo(frame, "Contrast")
+    assert dets and label == "YOLO11 - Contrast"
 
 
 def test_unconfirmed_track_survives_until_next_detection():

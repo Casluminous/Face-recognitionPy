@@ -85,7 +85,7 @@ class DetectionPipeline:
         H, W = orig.shape[:2]
         small_ratio = self.tracker.average_face_area_ratio(W, H) if not self.tracker.is_empty() else math.inf
         yolo_ok = self.yolo is not None and self.yolo.is_available() and self._yolo_cooldown == 0
-        prefer_yolo = yolo_ok and (bright or small_ratio < self.cfg.small_face_ratio)
+        prefer_yolo = yolo_ok and (self.cfg.yolo_preferred or bright or small_ratio < self.cfg.small_face_ratio)
         sources = [(norm, True), (orig, False)] if prefer_norm else [(orig, False), (norm, True)]
         for src, is_norm in sources:
             if src is None:
@@ -149,7 +149,7 @@ class DetectionPipeline:
         dets = self.yolo.detect(frame)
         if dets:
             self._yolo_streak = 0
-            return dets, f"YOLOv8{self._suffix(variant)}", dets[0].confidence
+            return dets, f"{self.yolo.name()}{self._suffix(variant)}", dets[0].confidence
         self._yolo_streak += 1
         if self._yolo_streak >= self.cfg.yolo_failures_before_cooldown:
             self._yolo_cooldown = self.cfg.yolo_cooldown_frames

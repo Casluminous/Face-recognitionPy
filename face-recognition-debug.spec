@@ -6,6 +6,7 @@ import os
 JAVA_DATA = r"C:\Users\steal\Face-Recognition\data"
 
 datas = [
+    (os.path.join(JAVA_DATA, "models", "face", "yolov11n-face.onnx"), "data/models/face"),
     (os.path.join(JAVA_DATA, "models", "face", "yolov8n-face.onnx"), "data/models/face"),
     (os.path.join(JAVA_DATA, "models", "face", "res10_300x300_ssd_iter_140000.caffemodel"), "data/models/face"),
     (os.path.join(JAVA_DATA, "models", "face", "deploy.prototxt"), "data/models/face"),
