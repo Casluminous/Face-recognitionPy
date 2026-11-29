@@ -1,0 +1,43 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # requirements.lock is a pip-freeze snapshot of the validated venv (runtime
+      # deps plus pytest/ruff/mypy); the project itself is installed below.
+      - name: Install locked dependencies
+        run: pip install -r requirements.lock
+
+      - name: Install project (no deps)
+        run: pip install -e . --no-deps
+
+      - name: Lint the four refactored modules
+        run: >
+          ruff check
+          src/face_recognition/settings.py
+          src/face_recognition/config_loader.py
+          src/face_recognition/ui/controller.py
+          src/face_recognition/ui/workers.py
+
+      - name: Type-check the four refactored modules
+        run: >
+          python -m mypy --ignore-missing-imports
+          src/face_recognition/settings.py
+          src/face_recognition/config_loader.py
+          src/face_recognition/ui/controller.py
+          src/face_recognition/ui/workers.py
+
+      - name: Test
+        run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen

@@ -38,3 +38,10 @@
 - Cập nhật call site: `cli.py`, `ui/main_window.py`, cả 2 `.spec`; docs README + MEMORY.
 - Verify: `pytest 62 passed` (19 test mới trong `tests/test_gender_onnx.py`); CLI `lena.jpg` → **Female 100%** (Caffe cũ: Male 100%), ảnh mẫu insightface `t1.jpg` 6/6 đúng (3 nữ ~100%, 3 nam 99-100%); mặt nhỏ dưới 56 px vẫn bị bỏ qua đúng như thiết kế.
 - Lưu ý: model lấy từ `buffalo_l.zip` v0.7, chỉ giữ `genderage.onnx` 1.3 MB.
+
+## 2026-11-30 — Nâng cấp kiến trúc Thread + Seams
+- Đã làm: tách UI thành các seam test được — `ui/workers.py` (`CameraProbe`, `CameraWorker`, `InferenceWorker` latest-frame-wins), `ui/controller.py` (`AppController` sở hữu detector/pipeline/camera/worker, chỉ import `QtCore`, `MainWindow` còn là widget + signal shell), `settings.py` (`AppSettings` bất biến + `DEFAULTS`) và `config_loader.py` (`candidate_property_files`/`parse_properties`/`load_settings`). Inference chạy off-thread với generation guard (kết quả của phiên camera cũ bị bỏ qua); `AppConfig` được truyền tường minh vào mọi service.
+- Ruling: (1) service truy cập qua accessor `people_repo()`/`recognition()`/`enrollment()` thay vì field public; (2) drain-on-stop — `InferenceWorker.stop()` xử lý nốt frame đang chạy và frame pending cuối rồi mới thoát; (3) `_LIVE_WORKERS`/`_LIVE_PROBES` giữ reference tới QThread còn chạy sau `stop()` bounded để không abort process lúc teardown, `atexit` join lần cuối; (4) config tường minh qua `AppConfig`, không service nào tự đọc file cấu hình.
+- Verify: `pytest -q` **94 passed**; ruff toàn repo **35 finding** (baseline giữ nguyên, 4 module mới sạch); `mypy --ignore-missing-imports` sạch trên 4 module mới; `scripts/check.ps1` exit 0 (`check.ps1 OK (ruff=35)`), chạy được từ cwd khác và dưới Windows PowerShell 5.1.
+- CI + deps: thêm `.github/workflows/ci.yml` (windows-latest, Python 3.13, `pip install -r requirements.lock`, `pip install -e . --no-deps`, ruff + mypy 4 module, pytest với `QT_QPA_PLATFORM=offscreen`) và `requirements.lock` (pip freeze của venv, không editable line, UTF-8 không BOM). Docs: README thêm mục "Kiến trúc".
+

@@ -29,6 +29,41 @@ config/application.properties  # copy từ bản Java
 Models dùng chung với bản Java (`C:\Users\steal\Face-Recognition\data` tự nhận qua `ModelPaths.resolve()`) —
 trừ `genderage.onnx` và SFace, hai model chỉ bản Python dùng.
 
+## Kiến trúc
+
+Frame đi qua ba tầng, không tầng nào chặn UI thread:
+
+1. **Capture thread** — `CameraWorker` (`src/face_recognition/ui/workers.py`) đọc frame từ
+   `CameraManager` trên thread riêng; `CameraProbe` dò danh sách camera cũng off-thread.
+   Mỗi frame chỉ được gửi tiếp khi UI đã xử lý xong frame trước (busy flag), nên hàng đợi
+   event của Qt không phình ra và nhãn không trễ vài giây so với camera.
+2. **InferenceWorker** — cùng file `ui/workers.py`, nhận frame qua `submit()` kèm
+   `InferenceContext` (bright mode, gender, recognition, generation), chỉ giữ frame mới
+   nhất (latest-frame-wins) rồi chạy `FrameProcessor` ngoài UI thread; kết quả phát lại qua
+   signal `result_ready(result, fps, generation)`.
+3. **UI thread** — `MainWindow` (`src/face_recognition/ui/main_window.py`) chỉ là widget +
+   signal shell: nối signal, vẽ frame đã xử lý, cập nhật bảng catalog và status bar.
+   Generation guard bỏ qua kết quả của phiên camera cũ, nên stop → start không bao giờ vẽ
+   frame cũ.
+
+`AppController` (`src/face_recognition/ui/controller.py`) đứng giữa capture/inference và UI:
+nó sở hữu detector, pipeline, camera manager cùng hai worker thread, chỉ import `QtCore`
+nên chạy headless được trong test. Cấu hình vào qua `AppConfig` (`src/face_recognition/config.py`)
+một cách tường minh; `src/face_recognition/config_loader.py` đọc `application.properties`
+rồi `src/face_recognition/settings.py` chuẩn hoá thành `AppSettings` bất biến — không
+module nào tự đọc file cấu hình.
+
+Kiểm tra chất lượng cục bộ (ruff baseline, ruff + mypy cho 4 module mới, full pytest):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/check.ps1
+```
+
+Script tự suy ra repo root từ `$PSScriptRoot` nên chạy được từ bất kỳ thư mục nào; thoát 0
+khi ruff ≤ 35 finding, 4 module mới sạch lint + mypy và toàn bộ test xanh, in ra
+`check.ps1 OK (ruff=<n>)`. CI (`.github/workflows/ci.yml`) chạy đúng các bước lint/mypy/pytest
+đó trên `windows-latest`, Python 3.13.
+
 ## YOLO11-face
 
 Model phát hiện khuôn mặt là `yolov11n-face.onnx` (YOLO11n, một lớp `face`, train trên WIDER FACE):
