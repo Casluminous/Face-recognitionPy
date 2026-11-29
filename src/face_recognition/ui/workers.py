@@ -11,7 +11,7 @@ import time
 from typing import NamedTuple
 
 import numpy as np
-from PySide6.QtCore import QCoreApplication, QEvent, QThread, Signal
+from PySide6.QtCore import QThread, Signal
 
 from ..services.camera import CameraManager
 
@@ -123,12 +123,6 @@ class InferenceWorker(QThread):
             self._stopping = True
             self._cond.notify_all()
         self.wait(2000)
-        # Cross-thread signals are queued onto the caller's thread and normally
-        # drained by the GUI event loop. A headless caller (a test, a CLI) has
-        # no loop, so flush pending slot calls; results keep being delivered
-        # asynchronously in the real UI.
-        if QThread.currentThread().loopLevel() == 0:
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.MetaCall)
 
     def run(self):
         while True:
