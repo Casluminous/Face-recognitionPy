@@ -1,4 +1,10 @@
-"""FaceDetectorService (SSD + gender) — port of Java version."""
+"""FaceDetectorService (SSD detect + genderage gender) — port of Java version.
+
+Gender comes from InsightFace's ``genderage.onnx`` (96x96, outputs
+``[female_logit, male_logit, age/100]``). The 2015 Caffe gender net was
+dropped: it labelled a clear female portrait "Male 100%" and its 227x227
+aligned crop geometry is no longer needed.
+"""
 from __future__ import annotations
 
 import logging
@@ -9,9 +15,38 @@ import cv2
 import numpy as np
 
 from ..config import AppConfig
-from .gender import classify
+from .gender import classify_genderage
 
 log = logging.getLogger(__name__)
+
+# InsightFace crops genderage candidates as max(w, h) * 1.5 around the box.
+GENDER_CROP_SCALE = 1.5
+
+
+def gender_crop(image: np.ndarray, rect, size: int) -> np.ndarray | None:
+    """Square face crop matching InsightFace's ``face_align.transform``.
+
+    The model expects the face box centred in a window whose side is
+    ``max(w, h) * 1.5``, resized to ``size``. Feeding it the tighter 1.3x
+    square crop used for SSD/gender before would cut the forehead and chin.
+    """
+    if image is None or image.size == 0:
+        return None
+    H, W = image.shape[:2]
+    x, y, w, h = (float(v) for v in rect)
+    if w <= 0 or h <= 0 or W <= 0 or H <= 0:
+        return None
+    side = max(w, h) * GENDER_CROP_SCALE
+    if side <= 0:
+        return None
+    scale = float(size) / side
+    cx, cy = x + w / 2.0, y + h / 2.0
+    matrix = np.array([[scale, 0.0, size / 2.0 - cx * scale],
+                       [0.0, scale, size / 2.0 - cy * scale]], dtype=np.float32)
+    crop = cv2.warpAffine(image, matrix, (size, size), flags=cv2.INTER_LINEAR,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    return crop if crop.size else None
+
 
 
 def square_crop(image: np.ndarray, rect, pad: float = 0.30) -> np.ndarray | None:
@@ -58,25 +93,27 @@ def crop_quality_ok(face: np.ndarray, size: int, min_sharpness: float,
 
 
 class FaceDetectorService:
-    def __init__(self, ssd_model: str, ssd_config: str, gender_model: str, gender_config: str,
+    def __init__(self, ssd_model: str, ssd_config: str, gender_model: str,
                  cfg: AppConfig | None = None, confidence: float = 0.35):
         self.cfg = cfg or AppConfig.get_instance()
         self._conf = float(confidence)
         self._lock = threading.Lock()
         self.face_net = cv2.dnn.readNetFromCaffe(ssd_config, ssd_model)
+        self.gender_net = None
+        self._gender_ok = False
         try:
-            self.gender_net = cv2.dnn.readNetFromCaffe(gender_config, gender_model)
+            self.gender_net = cv2.dnn.readNetFromONNX(str(gender_model))
             self._gender_ok = not self.gender_net.empty()
-        except Exception as e:
+        except (cv2.error, OSError, ValueError) as e:
             log.warning("Gender net unavailable: %s", e)
             self.gender_net = None
-            self._gender_ok = False
         fm = self.cfg.parse_double_array("detection.face.mean", [104.0, 177.0, 123.0])
-        gm = self.cfg.parse_double_array("detection.gender.mean",
-                                         [78.4263377603, 87.7689143744, 114.895847746])
         self.face_mean = tuple(fm[:3])
-        self.gender_mean = tuple(gm[:3])
         self.face_size = self.cfg.face_input_size
+        # genderage.onnx normalizes inside the graph (Sub/Mul head), so the
+        # blob is fed raw — mean 0, scale 1 — exactly like insightface does.
+        self.gender_mean = self.cfg.gender_input_mean
+        self.gender_std = self.cfg.gender_input_std
         self.gender_size = self.cfg.gender_input_size
         self.gender_min_conf = self.cfg.gender_min_confidence
         self.gender_min_face_px = self.cfg.gender_min_face_px
@@ -87,43 +124,19 @@ class FaceDetectorService:
     @property
     def gender_available(self) -> bool: return self._gender_ok
 
-    def has_usable_landmarks(self, landmarks, rect, W: int, H: int) -> bool:
-        if landmarks is None or len(landmarks) < 3:
-            return False
-        x, y, w, h = rect
-        if w <= 0 or h <= 0:
-            return False
-        mx, my = w * 0.25, h * 0.25
-        pts = landmarks[:3]
-        for (px, py) in pts:
-            if not (math.isfinite(px) and math.isfinite(py)):
-                return False
-            if not (0 <= px < W and 0 <= py < H):
-                return False
-            if not (x - mx <= px <= x + w + mx and y - my <= py <= y + h + my):
-                return False
-        (lx, ly), (rx, ry), (nx, ny) = pts[0], pts[1], pts[2]
-        eye_dist = math.hypot(lx - rx, ly - ry)
-        if not (w * 0.15 <= eye_dist <= w * 1.2):
-            return False
-        if abs(ly - ry) > h * 0.5:
-            return False
-        eye_y = (ly + ry) / 2
-        if not (eye_y - h * 0.15 <= ny <= eye_y + h * 1.15):
-            return False
-        if not (min(lx, rx) - w * 0.35 <= nx <= max(lx, rx) + w * 0.35):
-            return False
-        return True
-
-    def _aligned_face(self, image: np.ndarray, rect, landmarks):
-        S = self.gender_size
-        dst = np.array([[S * 0.32, S * 0.38], [S * 0.68, S * 0.38], [S * 0.50, S * 0.60]], dtype=np.float32)
-        src = np.array(landmarks[:3], dtype=np.float32)
-        M = cv2.getAffineTransform(src, dst)
-        return cv2.warpAffine(image, M, (S, S), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-
-    def _default_crop(self, image: np.ndarray, rect):
-        return square_crop(image, rect)
+    def _gender_logits(self, face: np.ndarray) -> np.ndarray | None:
+        """Run genderage.onnx on a 96x96 crop; return ``[female, male, age]``."""
+        blob = cv2.dnn.blobFromImage(face, 1.0 / self.gender_std,
+                                     (self.gender_size, self.gender_size),
+                                     (self.gender_mean,) * 3, swapRB=True, crop=False)
+        with self._lock:
+            self.gender_net.setInput(blob)
+            preds = self.gender_net.forward()
+        vector = np.asarray(preds, dtype=np.float32).reshape(-1)
+        if vector.size < 2 or not np.all(np.isfinite(vector[:2])):
+            log.debug("unexpected genderage output: %s", vector.shape)
+            return None
+        return vector
 
     def predict_gender(self, image: np.ndarray, rect,
                        landmarks=None) -> tuple[str, str] | None:
@@ -132,19 +145,19 @@ class FaceDetectorService:
         Returns ``None`` when the crop is too small/blurry/dark to judge.
         ``None`` means "do not vote" — callers keep the previous cached
         label instead of displaying a fresh, unreliable guess.
+
+        ``landmarks`` is accepted for API compatibility with the pipeline but
+        is no longer used: InsightFace's genderage model is trained on plain
+        centred square crops, not landmark-aligned ones.
         """
         if not self._gender_ok or image is None or image.size == 0:
             return None
-        H, W = image.shape[:2]
-        _, _, w, h = rect
+        _, _, w, h = (float(v) for v in rect)
         if w <= 0 or h <= 0 or min(w, h) < self.gender_min_face_px:
             return None
         face = None
         try:
-            if landmarks and self.has_usable_landmarks(landmarks, rect, W, H):
-                face = self._aligned_face(image, rect, landmarks)
-            else:
-                face = self._default_crop(image, rect)
+            face = gender_crop(image, rect, self.gender_size)
         except (cv2.error, ValueError, TypeError) as e:
             log.debug("gender crop failed: %s", e)
             face = None
@@ -154,13 +167,11 @@ class FaceDetectorService:
                                self.gender_min_brightness, self.gender_max_brightness):
             log.debug("gender crop rejected (blur/brightness/size)")
             return None
-        blob = cv2.dnn.blobFromImage(face, 1.0, (self.gender_size, self.gender_size),
-                                     self.gender_mean, swapRB=False, crop=False)
-        with self._lock:
-            self.gender_net.setInput(blob)
-            preds = self.gender_net.forward()
-        p0, p1 = float(preds[0, 0]), float(preds[0, 1])
-        return classify(p0, p1, self.gender_min_conf)
+        logits = self._gender_logits(face)
+        if logits is None:
+            return None
+        return classify_genderage(logits, self.gender_min_conf)
+
 
     def detect_faces(self, image: np.ndarray) -> list[tuple[int, int, int, int]]:
         H, W = image.shape[:2]

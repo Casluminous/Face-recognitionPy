@@ -3,8 +3,8 @@
 Port 100% từ `Face-Recognition` Java (JavaFX + OpenCV + ONNX Runtime) sang Python.
 
 Bản Java gốc: **1.2.4** — SSD ResNet-10 + Haar fallback.
-Bản Python: **YOLO11-face** + SSD ResNet-10 + Haar fallback, gender classification,
-tracking, adaptive exposure, updater SHA-256/Authenticode.
+Bản Python: **YOLO11-face** + SSD ResNet-10 + Haar fallback, gender classification
+(InsightFace `genderage.onnx`), tracking, adaptive exposure, updater SHA-256/Authenticode.
 
 ## Cấu trúc
 
@@ -26,7 +26,8 @@ src/face_recognition/
 config/application.properties  # copy từ bản Java
 ```
 
-Models dùng chung với bản Java (`C:\Users\steal\Face-Recognition\data` tự nhận qua `ModelPaths.resolve()`).
+Models dùng chung với bản Java (`C:\Users\steal\Face-Recognition\data` tự nhận qua `ModelPaths.resolve()`) —
+trừ `genderage.onnx` và SFace, hai model chỉ bản Python dùng.
 
 ## YOLO11-face
 
@@ -46,6 +47,30 @@ yolo.preferred=true
 ```
 
 Project chỉ dùng YOLO11-face; SSD ResNet-10 và Haar Cascade là các bước dự phòng.
+
+## Giới tính (InsightFace genderage)
+
+Model gender là `genderage.onnx` (InsightFace, đầu vào 96×96, đầu ra
+`[female_logit, male_logit, age/100]`). Model Caffe `gender_net.caffemodel` cũ đã bị
+bỏ: nó gán "Male 100%" cho một ảnh chân dung nữ rõ ràng.
+
+Lấy file từ gói `buffalo_l` (chỉ cần `genderage.onnx`, ~1.3 MB):
+
+```text
+https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip
+```
+
+Đặt tại `data/models/gender/genderage.onnx`. Crop đầu vào theo đúng hình học
+InsightFace: vuông tâm box, cạnh = `max(w, h) × 1.5`. Graph đã chứa sẵn lớp chuẩn hoá
+nên blob được đưa vào thô:
+
+```properties
+detection.gender.input.size=96
+detection.gender.input.mean=0.0
+detection.gender.input.std=1.0
+```
+
+Nếu thay bằng model export không kèm Sub/Mul trong graph thì đổi thành `127.5` / `128.0`.
 
 ## Chạy
 

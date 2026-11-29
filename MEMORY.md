@@ -31,3 +31,10 @@
 ## 2026-10-01 — Nút Export CSV
 - Đã làm: `ui/main_window.py` thêm nút Export CSV + helper `write_faces_csv()` (header timestamp,track_id,gender,confidence,engine,x,y,w,h), nhớ thư mục qua prefs `last_csv_dir`, catalog rỗng thì báo statusbar thay vì tạo file rỗng; thêm `tests/test_export.py` (2 test).
 - Verify: `pytest 8 passed`; lint không thêm warning mới; test offscreen export CSV thật đúng nội dung.
+
+## 2026-11-29 — Bỏ gender Caffe, thay bằng InsightFace genderage
+- Đã làm: pull upstream `97ea2ee` (bỏ YOLOv8 fallback) rồi thay toàn bộ đường gender Caffe bằng `genderage.onnx` (96×96, output `[female, male, age/100]`). `face_service.py` dùng `readNetFromONNX` + `gender_crop()` theo đúng hình học `face_align.transform` (vuông tâm box, cạnh = max(w,h)×1.5, warpAffine border 0), mean/std=0/1 vì graph đã có Sub/Mul, `swapRB=True`; map index 1 = Male (theo `Face.sex` của insightface). Xoá `has_usable_landmarks`/`_aligned_face`/`_default_crop`.
+- Đã xoá: `gender_net.caffemodel` (43.5 MB) + `gender_deploy.prototxt`; `ModelPaths.GENDER_CONFIG`/`gender_config_path`; key `detection.gender.mean`. Thêm `detection.gender.input.size/mean/std`.
+- Cập nhật call site: `cli.py`, `ui/main_window.py`, cả 2 `.spec`; docs README + MEMORY.
+- Verify: `pytest 62 passed` (19 test mới trong `tests/test_gender_onnx.py`); CLI `lena.jpg` → **Female 100%** (Caffe cũ: Male 100%), ảnh mẫu insightface `t1.jpg` 6/6 đúng (3 nữ ~100%, 3 nam 99-100%); mặt nhỏ dưới 56 px vẫn bị bỏ qua đúng như thiết kế.
+- Lưu ý: model lấy từ `buffalo_l.zip` v0.7, chỉ giữ `genderage.onnx` 1.3 MB.

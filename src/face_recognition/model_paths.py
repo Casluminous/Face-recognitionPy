@@ -12,8 +12,7 @@ HAAR_DIR = Path("data") / "haarcascade"
 YOLO_FILE = "yolov11n-face.onnx"
 SSD_MODEL = "res10_300x300_ssd_iter_140000.caffemodel"
 SSD_CONFIG = "deploy.prototxt"
-GENDER_MODEL = "gender_net.caffemodel"
-GENDER_CONFIG = "gender_deploy.prototxt"
+GENDER_MODEL = "genderage.onnx"
 SFACE_MODEL = "face_recognition_sface_2021dec.onnx"
 HAAR_FILE = "haarcascade_frontalface_default.xml"
 
@@ -56,7 +55,6 @@ class ModelPaths:
             d / "models" / "face" / SSD_MODEL,
             d / "models" / "face" / SSD_CONFIG,
             d / "models" / "gender" / GENDER_MODEL,
-            d / "models" / "gender" / GENDER_CONFIG,
             d / "haarcascade" / HAAR_FILE,
         ]
         return all(f.is_file() for f in files)
@@ -70,22 +68,20 @@ class ModelPaths:
     @property
     def gender_model_path(self) -> Path: return self.base / "models" / "gender" / GENDER_MODEL
     @property
-    def gender_config_path(self) -> Path: return self.base / "models" / "gender" / GENDER_CONFIG
-    @property
     def sface_path(self) -> Path: return self.base / "models" / "recognition" / SFACE_MODEL
     @property
     def haar_path(self) -> Path: return self.base / "haarcascade" / HAAR_FILE
 
     def has_yolo(self) -> bool: return self.yolo_path.is_file()
     def has_ssd(self) -> bool: return self.ssd_model_path.is_file() and self.ssd_config_path.is_file()
-    def has_gender(self) -> bool: return self.gender_model_path.is_file() and self.gender_config_path.is_file()
+    def has_gender(self) -> bool: return self.gender_model_path.is_file()
     def has_sface(self) -> bool: return self.sface_path.is_file()
     def has_haar(self) -> bool: return self.haar_path.is_file()
 
     def missing_files(self) -> list[str]:
         out = []
         for p in [self.yolo_path, self.ssd_model_path, self.ssd_config_path,
-                  self.gender_model_path, self.gender_config_path, self.haar_path]:
+                  self.gender_model_path, self.haar_path]:
             if not p.is_file():
                 out.append(str(p))
         return out

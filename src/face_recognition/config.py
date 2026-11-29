@@ -88,9 +88,10 @@ _DEFAULTS: dict[str, str] = {
     "detection.nms.iou": "0.45",
     "detection.nms.containment": "0.85",
     "detection.face.mean": "104.0,177.0,123.0",
-    "detection.gender.mean": "78.4263377603,87.7689143744,114.895847746",
+    "detection.gender.input.mean": "0.0",
+    "detection.gender.input.std": "1.0",
     "detection.face.input.size": "300",
-    "detection.gender.input.size": "227",
+    "detection.gender.input.size": "96",
     "detection.color.box": "0,255,0",
     "detection.color.label": "0,255,255",
 }
@@ -357,4 +358,8 @@ class AppConfig:
     @property
     def face_input_size(self) -> int: return self.get_int("detection.face.input.size", 300)
     @property
-    def gender_input_size(self) -> int: return self.get_int("detection.gender.input.size", 227)
+    def gender_input_size(self) -> int: return self.get_int("detection.gender.input.size", 96)
+    @property
+    def gender_input_mean(self) -> float: return self.get_float("detection.gender.input.mean", 0.0)
+    @property
+    def gender_input_std(self) -> float: return self.get_float("detection.gender.input.std", 1.0)

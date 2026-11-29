@@ -9,8 +9,7 @@ datas = [
     (os.path.join(JAVA_DATA, "models", "face", "yolov11n-face.onnx"), "data/models/face"),
     (os.path.join(JAVA_DATA, "models", "face", "res10_300x300_ssd_iter_140000.caffemodel"), "data/models/face"),
     (os.path.join(JAVA_DATA, "models", "face", "deploy.prototxt"), "data/models/face"),
-    (os.path.join(JAVA_DATA, "models", "gender", "gender_net.caffemodel"), "data/models/gender"),
-    (os.path.join(JAVA_DATA, "models", "gender", "gender_deploy.prototxt"), "data/models/gender"),
+    (os.path.join(JAVA_DATA, "models", "gender", "genderage.onnx"), "data/models/gender"),
     (os.path.join(JAVA_DATA, "haarcascade", "haarcascade_frontalface_default.xml"), "data/haarcascade"),
     (os.path.join(os.path.dirname(os.path.abspath(SPEC)), "config", "application.properties"), "config"),
 ]

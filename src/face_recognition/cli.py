@@ -16,8 +16,7 @@ def build_service() -> FaceDetectorService:
     if not (mp.has_ssd() and mp.has_gender()):
         raise FileNotFoundError(f"Missing SSD/gender models: {mp.missing_files()}")
     return FaceDetectorService(str(mp.ssd_model_path), str(mp.ssd_config_path),
-                               str(mp.gender_model_path), str(mp.gender_config_path),
-                               AppConfig.get_instance())
+                               str(mp.gender_model_path), AppConfig.get_instance())
 
 
 def run_cli(input_path: str, output_path: str) -> int:

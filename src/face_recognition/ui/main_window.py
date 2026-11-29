@@ -173,7 +173,7 @@ class MainWindow(QMainWindow):
             try:
                 self.face_service = FaceDetectorService(
                     str(self.mp.ssd_model_path), str(self.mp.ssd_config_path),
-                    str(self.mp.gender_model_path), str(self.mp.gender_config_path), self.cfg)
+                    str(self.mp.gender_model_path), self.cfg)
             except Exception:
                 self.face_service = None
 
