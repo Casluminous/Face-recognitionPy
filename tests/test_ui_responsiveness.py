@@ -139,6 +139,17 @@ def test_close_stops_worker_and_camera(ctrl):
     assert ctrl.worker is None or ctrl.worker.isFinished()
 
 
+def test_close_reaps_retained_inference_before_pipeline_close(ctrl, monkeypatch):
+    """A worker retained by stop() must be reaped before pipeline/embedder close."""
+    order = []
+    monkeypatch.setattr(
+        ctrl, "_reap_retained_inference",
+        lambda *args, **kwargs: order.append("reap") or True)
+    monkeypatch.setattr(ctrl.pipeline, "close", lambda: order.append("pipeline.close"))
+    ctrl.close()
+    assert order == ["reap", "pipeline.close"]
+
+
 class _RetainedBusyWorker:
     """Stand-in for an inference thread whose bounded ``stop()`` timed out."""
 

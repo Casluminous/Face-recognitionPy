@@ -384,6 +384,14 @@ class AppController(QObject):
             return
         self._closed = True
         self.stop_camera()
+        # A worker retained by stop_camera() (its bounded stop timed out) may
+        # still be inside processor.process. Wait for it, bounded, before
+        # closing the resources it is using; if it outlives the budget it stays
+        # retained (a running QThread must never be dropped) and teardown goes
+        # on after the reaper returns rather than blocking forever.
+        if not self._reap_retained_inference():
+            log.warning("inference worker still running after close reaper budget; "
+                        "keeping it retained")
         if self.camera_probe_running:
             probe = self._probe
             if probe is not None and probe.isRunning():

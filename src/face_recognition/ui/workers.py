@@ -68,7 +68,12 @@ class CameraWorker(QThread):
 
 
 class InferenceContext(NamedTuple):
-    """Everything a submitted frame needs besides the pixel data itself."""
+    """Everything a submitted frame needs besides the pixel data itself.
+
+    ``frame_no`` counts submitted frames and is diagnostic only; the processor
+    receives the worker's processed-frame counter instead (dropped submissions
+    must not advance detection/gender/recognition intervals).
+    """
 
     frame_no: int
     bright_mode: bool
@@ -97,6 +102,10 @@ class InferenceWorker(QThread):
         self._stopping = False
         self._dropped = 0
         self._processed = 0
+        # Frames actually handed to ``processor.process``. This — not the
+        # submitted ``frame_no`` — drives interval scheduling, otherwise a
+        # dropped frame would satisfy an interval without any work being done.
+        self._processed_frames = 0
         self._error_logged = False
 
     @property
@@ -135,10 +144,12 @@ class InferenceWorker(QThread):
                     return
                 frame, ctx = self._pending
                 self._pending = None
+            self._processed_frames += 1
+            cur = self._processed_frames
             start = time.perf_counter()
             try:
                 result = self.processor.process(
-                    frame, ctx.frame_no, ctx.bright_mode, ctx.gender_on,
+                    frame, cur, ctx.bright_mode, ctx.gender_on,
                     recognition_on=ctx.recognition_on,
                 )
             except Exception as e:  # noqa: BLE001 - processor backends raise arbitrary errors
