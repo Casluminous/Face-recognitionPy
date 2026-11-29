@@ -31,7 +31,11 @@ trừ `genderage.onnx` và SFace, hai model chỉ bản Python dùng.
 
 ## Kiến trúc
 
-Frame đi qua ba tầng, không tầng nào chặn UI thread:
+Frame đi qua ba tầng; capture và inference chạy trên thread riêng nên UI không bị chặn
+trong lúc xử lý frame. UI thread vẫn blocking ở hai thao tác có chủ đích:
+`AppController.process_image` xử lý ảnh tĩnh đồng bộ ngay trên UI thread, và
+`AppController.close()` có thể chờ tối đa vài giây cho camera/inference worker cùng
+probe thread kết thúc (mọi lần chờ đều có giới hạn thời gian):
 
 1. **Capture thread** — `CameraWorker` (`src/face_recognition/ui/workers.py`) đọc frame từ
    `CameraManager` trên thread riêng; `CameraProbe` dò danh sách camera cũng off-thread.
@@ -59,10 +63,12 @@ Kiểm tra chất lượng cục bộ (ruff baseline, ruff + mypy cho 4 module m
 powershell -ExecutionPolicy Bypass -File scripts/check.ps1
 ```
 
-Script tự suy ra repo root từ `$PSScriptRoot` nên chạy được từ bất kỳ thư mục nào; thoát 0
-khi ruff ≤ 35 finding, 4 module mới sạch lint + mypy và toàn bộ test xanh, in ra
-`check.ps1 OK (ruff=<n>)`. CI (`.github/workflows/ci.yml`) chạy đúng các bước lint/mypy/pytest
-đó trên `windows-latest`, Python 3.13.
+Script tự suy ra repo root từ `$PSScriptRoot` nên chạy được từ bất kỳ thư mục nào; nó ưu
+tiên `.\.venv\Scripts\python.exe` (và ruff trong venv) nhưng fallback về `python`/`ruff` trên
+PATH khi không có venv; thoát 0 khi ruff ≤ 35 finding, 4 module mới sạch lint + mypy và toàn
+bộ test xanh, in ra `check.ps1 OK (ruff=<n>)`. CI (`.github/workflows/ci.yml`) chạy đúng một
+bước `powershell -ExecutionPolicy Bypass -File scripts/check.ps1` trên `windows-latest`,
+Python 3.13, với `QT_QPA_PLATFORM=offscreen`.
 
 ## YOLO11-face
 

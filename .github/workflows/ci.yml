@@ -21,23 +21,10 @@ jobs:
       - name: Install project (no deps)
         run: pip install -e . --no-deps
 
-      - name: Lint the four refactored modules
-        run: >
-          ruff check
-          src/face_recognition/settings.py
-          src/face_recognition/config_loader.py
-          src/face_recognition/ui/controller.py
-          src/face_recognition/ui/workers.py
-
-      - name: Type-check the four refactored modules
-        run: >
-          python -m mypy --ignore-missing-imports
-          src/face_recognition/settings.py
-          src/face_recognition/config_loader.py
-          src/face_recognition/ui/controller.py
-          src/face_recognition/ui/workers.py
-
-      - name: Test
-        run: python -m pytest -q
+      # Same gate as local: repo-wide ruff baseline (35), lint + mypy on the four
+      # refactored modules, then the full pytest suite. check.ps1 falls back to
+      # the python/ruff on PATH because the runner has no .venv.
+      - name: Quality gate (scripts/check.ps1)
+        run: powershell -ExecutionPolicy Bypass -File scripts/check.ps1
         env:
           QT_QPA_PLATFORM: offscreen
