@@ -1,12 +1,12 @@
 """Desktop UI — PySide6 port of ViewController + UIManager + MainApp.
 
 Light (white) theme, live face catalog table on top, status bar at bottom.
+The window owns widgets, dialogs and prefs only; services, camera I/O and
+frame processing live in :class:`~face_recognition.ui.controller.AppController`
+and report back through signals.
 """
 from __future__ import annotations
 
-import csv
-import logging
-import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,27 +33,23 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import AppConfig
-from ..detectors.ssd_haar import HaarFaceDetector, SsdFaceDetector
-from ..detectors.yolo import YoloFaceDetector
-from ..image_io import imread, imwrite
-from ..model_paths import ModelPaths
 from ..path_validator import sanitize_filename
-from ..processing.frames import FaceRow, FrameProcessor
-from ..processing.vision_fps import FpsCalculator
-from ..services.camera import CameraManager
-from ..services.embedding import FaceEmbeddingService
-from ..services.enrollment import EnrollmentService
-from ..services.face_service import FaceDetectorService
-from ..services.person_repository import PersonRepository
-from ..services.pipeline import DetectionPipeline
+from ..processing.export import CSV_HEADER, write_faces_csv
+from ..processing.frames import FaceRow, FrameResult
 from ..services.prefs import PreferencesService
-from ..services.recognition import RecognitionService
-from ..services.update_security import UpdateService
+from .controller import AppController
 from .enroll_dialog import EnrollDialog
 from .people_dialog import PeopleDialog
-from .workers import CameraProbe, CameraWorker
 
-log = logging.getLogger(__name__)
+__all__ = [
+    "CATALOG_COLUMNS",
+    "CSV_HEADER",
+    "LIGHT_QSS",
+    "MainWindow",
+    "_to_pixmap",
+    "run_app",
+    "write_faces_csv",
+]
 
 LIGHT_QSS = """
 QMainWindow, QWidget { background: #F8FAFC; color: #1E293B; font-size: 13px; }
@@ -76,21 +72,6 @@ QStatusBar::item { border: none; }
 """
 
 CATALOG_COLUMNS = ("ID", "Person", "Gender", "Confidence", "Engine", "Position")
-CSV_HEADER = ("timestamp", "track_id", "person", "gender", "confidence", "engine",
-              "x", "y", "w", "h")
-
-
-def write_faces_csv(path: str | Path, rows: list[FaceRow], engine: str, timestamp: str) -> int:
-    """Write catalog rows to CSV. Returns number of data rows written."""
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(CSV_HEADER)
-        for r in rows:
-            person = f"{r.person_name} ({r.person_code})".strip() if r.person_code else r.person_name
-            gender = f"{r.gender_label} {r.gender_pct}".strip()
-            w.writerow([timestamp, r.track_id, person, gender, f"{r.confidence:.4f}",
-                        engine, r.x, r.y, r.w, r.h])
-    return len(rows)
 
 
 def _to_pixmap(frame: np.ndarray, max_w: int = 640) -> QPixmap:
@@ -108,64 +89,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Face Recognition & Analysis (Python)")
         self.resize(int(self.prefs.get_float("window_width", 1120)),
                     int(self.prefs.get_float("window_height", 720)))
-
-        self.mp = ModelPaths.resolve(self.cfg.yolo_model_file)
-        self.yolo = YoloFaceDetector(self.mp.yolo_path, self.cfg.yolo_confidence, self.cfg.yolo_nms) if self.mp.has_yolo() else None
-        if self.yolo is not None and not self.yolo.is_available():
-            self.yolo = None
-        self.ssd = SsdFaceDetector(self.mp.ssd_model_path, self.mp.ssd_config_path, self.cfg.ssd_confidence) if self.mp.has_ssd() else None
-        if self.ssd is not None and not self.ssd.is_available():
-            self.ssd = None
-        self.haar = HaarFaceDetector(self.mp.haar_path, self.cfg.haar_default_confidence,
-                                     self.cfg.haar_scale_factor, self.cfg.haar_min_neighbors,
-                                     self.cfg.haar_min_face_size) if self.mp.has_haar() else None
-        self.face_service = None
-        if self.mp.has_ssd() and self.mp.has_gender():
-            try:
-                self.face_service = FaceDetectorService(
-                    str(self.mp.ssd_model_path), str(self.mp.ssd_config_path),
-                    str(self.mp.gender_model_path), self.cfg)
-            except Exception:
-                self.face_service = None
-
-        # Optional recognition stack: YOLO/SSD detection + SFace embedding + SQLite.
-        self.embedder: FaceEmbeddingService | None = None
-        self.people_repo: PersonRepository | None = None
-        self.recognition: RecognitionService | None = None
-        self.enrollment: EnrollmentService | None = None
-        if self.cfg.recognition_enabled and self.mp.has_sface():
-            try:
-                self.embedder = FaceEmbeddingService(self.mp.sface_path, self.cfg)
-                if self.embedder.available:
-                    db_path = self._runtime_path(self.cfg.recognition_db_path)
-                    people_dir = self._runtime_path(self.cfg.recognition_people_dir)
-                    self.people_repo = PersonRepository(db_path, people_dir)
-                    self.recognition = RecognitionService(self.embedder, self.people_repo, self.cfg)
-                    detector = self.yolo or self.ssd or self.haar
-                    self.enrollment = EnrollmentService(
-                        self.people_repo, self.embedder, detector, self.cfg)
-            except Exception as e:  # noqa: BLE001 - keep app usable when a model/backend is missing
-                log.warning("recognition disabled: %s", e)
-                self.embedder = None
-                self.people_repo = None
-                self.recognition = None
-                self.enrollment = None
-
-        self.pipeline = DetectionPipeline(self.yolo, self.ssd, self.haar)
-        self.processor = FrameProcessor(self.pipeline, self.face_service, self.cfg,
-                                        recognition=self.recognition)
-        self.camera = CameraManager(self.cfg)
-        self.fps = FpsCalculator(self.cfg.fps_smoothing)
-        self.updater = UpdateService(self.cfg)
-        self.worker: CameraWorker | None = None
-        self._probe: CameraProbe | None = None
-        self.frame_counter = 0
-        self.camera_on = False
+        self.controller = AppController(self.cfg)
         self._catalog_key: tuple = ()
-        self._last_processed: np.ndarray | None = None
-        self._last_rows: list[FaceRow] = []
-        self._last_engine: str = "--"
-        self._frame_errors = 0
 
         # ---- widgets ----
         central = QWidget()
@@ -226,10 +151,12 @@ class MainWindow(QMainWindow):
         self.chk_bright.setChecked(self.prefs.get_bool("bright_light_mode_enabled", True))
         self.chk_gender.setChecked(self.prefs.get_bool("gender_recognition_enabled", False))
         self.chk_recognition.setChecked(
-            self.recognition is not None and self.prefs.get_bool("face_recognition_enabled", True))
-        self.chk_recognition.setEnabled(self.recognition is not None)
-        self.btn_enroll.setEnabled(self.enrollment is not None and self.enrollment.available)
-        self.btn_people.setEnabled(self.people_repo is not None)
+            self.controller.recognition is not None
+            and self.prefs.get_bool("face_recognition_enabled", True))
+        self.chk_recognition.setEnabled(self.controller.recognition is not None)
+        self.btn_enroll.setEnabled(self.controller.enrollment is not None
+                                   and self.controller.enrollment.available)
+        self.btn_people.setEnabled(self.controller.people_repo is not None)
         for c in (self.chk_adaptive, self.chk_bright, self.chk_gender, self.chk_recognition):
             opts.addWidget(c)
         opts.addStretch(1)
@@ -254,25 +181,28 @@ class MainWindow(QMainWindow):
         self.btn_people.clicked.connect(self.open_people)
         self.chk_adaptive.toggled.connect(self._on_adaptive)
         self.chk_bright.toggled.connect(self._on_bright)
-        self.chk_gender.toggled.connect(lambda v: self.prefs.set_bool("gender_recognition_enabled", v))
+        self.chk_gender.toggled.connect(self._on_gender)
         self.chk_recognition.toggled.connect(self._on_recognition)
+        self.controller.result_ready.connect(self._show_result)
+        self.controller.status_changed.connect(self.status_bar.showMessage)
+        self.controller.error.connect(self.status_bar.showMessage)
+        self.controller.camera_state.connect(self._on_camera_state)
+        self.controller.cameras_found.connect(self._on_cameras_found)
         self.refresh_cameras()
-        self.pipeline.set_bright_light_mode(self.chk_bright.isChecked())
-        self.camera.set_adaptive(self.chk_adaptive.isChecked())
-        self.updater.check_for_updates(self._on_update_found, lambda e: None)
+        self._sync_options()
+        self.controller.set_adaptive(self.chk_adaptive.isChecked())
+        self.controller.updater.check_for_updates(self._on_update_found, lambda e: None)
 
-    def refresh_cameras(self):
-        """Start background camera discovery; the window stays responsive."""
-        if self._probe is not None and self._probe.isRunning():
+    def refresh_cameras(self) -> None:
+        """Show a placeholder while the controller discovers cameras in the background."""
+        if self.controller.camera_probe_running:
             return
         self.camera_selector.clear()
         self.camera_selector.addItem("Detecting...")
         self.btn_camera.setEnabled(False)
-        self._probe = CameraProbe()
-        self._probe.found.connect(self._on_cameras_found)
-        self._probe.start()
+        self.controller.refresh_cameras()
 
-    def _on_cameras_found(self, cams: list):
+    def _on_cameras_found(self, cams: list) -> None:
         self.camera_selector.clear()
         if not cams:
             self.camera_selector.addItem("No Camera Found")
@@ -289,39 +219,48 @@ class MainWindow(QMainWindow):
         data = self.camera_selector.currentData()
         return int(data) if data is not None else 0
 
-    def _runtime_path(self, value: str) -> Path:
-        path = Path(value)
-        if path.is_absolute():
-            return path
-        if getattr(sys, "frozen", False):
-            root = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "FaceRecognition"
-        else:
-            root = self.mp.base.parent
-        return root / path
+    def _sync_options(self) -> None:
+        self.controller.set_options(self.chk_bright.isChecked(),
+                                    self.chk_gender.isChecked(),
+                                    self.chk_recognition.isChecked())
 
-    def _on_recognition(self, enabled: bool) -> None:
-        self.prefs.set_bool("face_recognition_enabled", enabled)
-        if not enabled and self.recognition is not None:
-            self.recognition.invalidate()
+    def _on_adaptive(self, v: bool) -> None:
+        self.prefs.set_bool("adaptive_exposure_enabled", v)
+        self.controller.set_adaptive(v)
+
+    def _on_bright(self, v: bool) -> None:
+        self.prefs.set_bool("bright_light_mode_enabled", v)
+        self._sync_options()
+
+    def _on_gender(self, v: bool) -> None:
+        self.prefs.set_bool("gender_recognition_enabled", v)
+        self._sync_options()
+
+    def _on_recognition(self, v: bool) -> None:
+        self.prefs.set_bool("face_recognition_enabled", v)
+        self._sync_options()
+
+    def _on_camera_state(self, running: bool) -> None:
+        self.btn_camera.setText("Stop Camera" if running else "Start Camera")
 
     def open_enroll(self) -> None:
-        if self.enrollment is None:
+        if self.controller.enrollment is None:
             self.status_bar.showMessage("Face recognition is unavailable (missing SFace model)")
             return
-        dialog = EnrollDialog(self.enrollment, self)
+        dialog = EnrollDialog(self.controller.enrollment, self)
         if dialog.exec():
-            if self.recognition is not None:
-                self.recognition.invalidate()
+            if self.controller.recognition is not None:
+                self.controller.recognition.invalidate()
             self.status_bar.showMessage("Đã lưu người mới")
 
     def open_people(self) -> None:
-        if self.enrollment is None:
+        if self.controller.enrollment is None:
             self.status_bar.showMessage("Face recognition is unavailable")
             return
-        dialog = PeopleDialog(self.enrollment, self)
+        dialog = PeopleDialog(self.controller.enrollment, self)
         dialog.exec()
-        if self.recognition is not None and dialog.changed:
-            self.recognition.invalidate()
+        if self.controller.recognition is not None and dialog.changed:
+            self.controller.recognition.invalidate()
 
     def _refresh_catalog(self, rows: list[FaceRow], engine: str) -> None:
         key = tuple((r.track_id, r.person_name, r.person_code, r.gender_label, r.gender_pct,
@@ -340,22 +279,41 @@ class MainWindow(QMainWindow):
                 item.setTextAlignment(Qt.AlignCenter)
                 self.catalog.setItem(i, j, item)
 
-    def _show_result(self, display, processed, status: str, engine: str,
-                     rows: list[FaceRow], fps_text: str, exposure: str) -> None:
-        self.source_view.setPixmap(_to_pixmap(display))
-        self.result_view.setPixmap(_to_pixmap(processed))
-        self._last_processed = processed
-        self._last_rows = list(rows)
-        self._last_engine = engine
+    def _show_result(self, result: FrameResult, fps: float, generation: int) -> None:
+        self.source_view.setPixmap(_to_pixmap(result.display))
+        self.result_view.setPixmap(_to_pixmap(result.processed))
         self.btn_snapshot.setEnabled(True)
-        self._refresh_catalog(rows, engine)
-        self.status_bar.showMessage(status)
-        self.engine_label.setText(f"Engine: {engine}")
-        self.fps_label.setText(f"FPS: {fps_text}")
-        self.exposure_label.setText(exposure)
+        self._refresh_catalog(result.faces, result.engine_label)
+        self.status_bar.showMessage(result.status)
+        self.engine_label.setText(f"Engine: {result.engine_label}")
+        if self.controller.camera_on:
+            self.fps_label.setText(f"FPS: {fps:.1f}")
+            self.exposure_label.setText(self.controller.camera.status)
+        else:
+            self.fps_label.setText("FPS: Static")
+            self.exposure_label.setText("Exposure: N/A")
 
-    def take_snapshot(self):
-        if self._last_processed is None:
+    def select_image(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select image", "",
+                                              "Images (*.png *.jpg *.jpeg *.bmp *.webp)")
+        if not path:
+            return
+        if not self.controller.process_image(Path(path)):
+            self.status_bar.showMessage("Failed to read image")
+
+    def toggle_camera(self) -> None:
+        if self.controller.camera_on:
+            self.controller.stop_camera()
+            return
+        if self.camera_selector.currentData() is None:
+            self.status_bar.showMessage("No camera available")
+            return
+        if not self.controller.start_camera(self._selected_camera()):
+            return  # the controller reported the failure through status_changed
+        self.prefs.set_int("last_camera_index", self._selected_camera())
+
+    def take_snapshot(self) -> None:
+        if self.controller.last_result is None:
             self.status_bar.showMessage("Nothing to save yet — open an image or start the camera")
             return
         start_dir = self.prefs.get_string("last_snapshot_dir", str(Path.home() / "Documents"))
@@ -365,14 +323,15 @@ class MainWindow(QMainWindow):
                                               "JPEG (*.jpg);;PNG (*.png)")
         if not path:
             return
-        if imwrite(path, self._last_processed):
+        if self.controller.snapshot(Path(path)):
             self.prefs.set_string("last_snapshot_dir", str(Path(path).parent))
             self.status_bar.showMessage(f"Snapshot saved: {path}")
         else:
             self.status_bar.showMessage(f"Failed to save snapshot: {path}")
 
-    def export_catalog(self):
-        if not self._last_rows:
+    def export_catalog(self) -> None:
+        result = self.controller.last_result
+        if result is None or not result.faces:
             self.status_bar.showMessage("Catalog is empty — nothing to export")
             return
         start_dir = self.prefs.get_string("last_csv_dir", str(Path.home() / "Documents"))
@@ -383,104 +342,25 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            ts = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
-            n = write_faces_csv(path, self._last_rows, self._last_engine, ts)
-            self.prefs.set_string("last_csv_dir", str(Path(path).parent))
-            self.status_bar.showMessage(f"Exported {n} row(s): {path}")
+            ok = self.controller.export_csv(Path(path))
         except OSError as e:
             self.status_bar.showMessage(f"Failed to export CSV: {e}")
-
-    def select_image(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Select image", "",
-                                              "Images (*.png *.jpg *.jpeg *.bmp *.webp)")
-        if not path:
             return
-        if self.camera_on:
-            self.toggle_camera()
-        self._frame_errors = 0
-        img = imread(path)
-        if img is None:
-            self.status_bar.showMessage("Failed to read image")
+        if not ok:
+            self.status_bar.showMessage("Catalog is empty — nothing to export")
             return
-        self.processor.reset()
-        res = self.processor.process(img, 1, self.chk_bright.isChecked(),
-                                     self.chk_gender.isChecked(), static=True,
-                                     recognition_on=self.chk_recognition.isChecked())
-        self._show_result(res.display, res.processed, res.status, res.engine_label,
-                          res.faces, "Static", "Exposure: N/A")
+        self.prefs.set_string("last_csv_dir", str(Path(path).parent))
+        rows = len(self.controller.last_result.faces) if self.controller.last_result else 0
+        self.status_bar.showMessage(f"Exported {rows} row(s): {path}")
 
-    def toggle_camera(self):
-        if self.camera_on:
-            self.camera_on = False
-            if self.worker:
-                self.worker.stop()
-                self.worker = None
-            self.camera.close()
-            self.btn_camera.setText("Start Camera")
-            return
-        if self.camera_selector.currentData() is None:
-            self.status_bar.showMessage("No camera available")
-            return
-        if not self.camera.open(self._selected_camera()):
-            self.status_bar.showMessage("Failed to open camera")
-            return
-        self.prefs.set_int("last_camera_index", self._selected_camera())
-        self.processor.reset()
-        self.fps.reset()
-        self.camera.set_adaptive(self.chk_adaptive.isChecked())
-        worker = CameraWorker(self.camera)
-        worker.frame_ready.connect(lambda frame, w=worker: self.on_frame(frame, w))
-        self.worker = worker
-        worker.start()
-        self.camera_on = True
-        self.frame_counter = 0
-        self._frame_errors = 0
-        self.btn_camera.setText("Stop Camera")
-
-    def on_frame(self, frame: np.ndarray, worker: CameraWorker | None = None):
-        try:
-            if not self.camera_on:
-                return
-            self.frame_counter += 1
-            fps = self.fps.update()
-            res = self.processor.process(frame, self.frame_counter,
-                                         self.chk_bright.isChecked(), self.chk_gender.isChecked(),
-                                         recognition_on=self.chk_recognition.isChecked())
-            self._show_result(res.display, res.processed, res.status, res.engine_label,
-                              res.faces, f"{fps:.1f}", self.camera.status)
-        except Exception as e:
-            # One bad frame must not flood stderr every frame or freeze the UI.
-            self._frame_errors += 1
-            if self._frame_errors == 1:
-                log.exception("frame processing failed")
-            self.status_bar.showMessage(f"Processing error: {e}")
-        finally:
-            if isinstance(worker, CameraWorker):
-                worker.release()
-
-    def _on_adaptive(self, v: bool):
-        self.prefs.set_bool("adaptive_exposure_enabled", v)
-        self.camera.set_adaptive(v)
-
-    def _on_bright(self, v: bool):
-        self.prefs.set_bool("bright_light_mode_enabled", v)
-        self.pipeline.set_bright_light_mode(v)
-
-    def _on_update_found(self, url: str):
+    def _on_update_found(self, url: str) -> None:
         self.status_bar.showMessage(f"New update found: {url}")
 
     def closeEvent(self, event):
         try:
             self.prefs.set_float("window_width", float(self.width()))
             self.prefs.set_float("window_height", float(self.height()))
-            if self.worker:
-                self.worker.stop()
-            if self._probe is not None and self._probe.isRunning():
-                self._probe.wait(3000)
-            self.camera.close()
-            self.pipeline.close()
-            if self.embedder is not None:
-                self.embedder.close()
+            self.controller.close()
         finally:
             super().closeEvent(event)
 
