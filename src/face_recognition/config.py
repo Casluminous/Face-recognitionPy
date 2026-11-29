@@ -1,135 +1,35 @@
-"""AppConfig — port of Java AppConfig + application.properties."""
+"""AppConfig — port of Java AppConfig + application.properties.
+
+The class stays the public facade (singleton, generic accessors, typed
+getters), but every typed getter now delegates to an immutable
+:class:`~face_recognition.settings.AppSettings` built once per instance.
+File discovery and parsing live in :mod:`face_recognition.config_loader`.
+"""
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 
-
-_DEFAULTS: dict[str, str] = {
-    "camera.frame.interval.ms": "33",
-    "camera.buffer.size": "1",
-    "camera.default.width": "640",
-    "camera.default.height": "480",
-    "camera.shutdown.timeout.ms": "2000",
-    "detection.interval.frames": "5",
-    "detection.gender.prediction.interval": "30",
-    "detection.gender.warmup.interval": "4",
-    "detection.gender.min.votes": "3",
-    "detection.gender.min.track.confirm": "2",
-    "detection.gender.min.confidence": "0.70",
-    "detection.gender.vote.window": "5",
-    "detection.gender.min.face.px": "56",
-    "detection.gender.min.sharpness": "3.0",
-    "detection.gender.min.brightness": "40.0",
-    "detection.gender.max.brightness": "225.0",
-    "detection.exposure.retune.interval": "120",
-    "detection.box.change.threshold": "0.15",
-    "detection.min.face.size.ratio": "0.07",
-    "detection.small.face.ratio": "0.045",
-    "yolo.confidence.threshold": "0.65",
-    "yolo.nms.threshold": "0.45",
-    "yolo.model.file": "yolov11n-face.onnx",
-    "yolo.preferred": "true",
-    "yolo.failures.before.cooldown": "3",
-    "yolo.cooldown.frames": "24",
-    "ssd.confidence.threshold": "0.60",
-    "camera.exposure.target.brightness": "165.0",
-    "camera.exposure.min.brightness": "70.0",
-    "camera.exposure.meaningful.drop": "10.0",
-    "camera.exposure.settle.ms": "120",
-    "camera.exposure.manual.modes": "1.0,0.25,0.0",
-    "camera.exposure.automatic.modes": "3.0,0.75",
-    "tracker.iou.threshold": "0.45",
-    "tracker.match.threshold": "0.58",
-    "tracker.search.expansion": "0.45",
-    "tracker.rect.smoothing": "0.60",
-    "tracker.max.missed.frames": "6",
-    "tracker.tracked.only.grace.frames": "12",
-    "tracker.containment.threshold": "0.80",
-    "tracker.center.match.ratio": "0.90",
-    "tracker.center.merge.ratio": "0.60",
-    "tracker.merge.iou": "0.55",
-    "tracker.merge.containment": "0.85",
-    "recognition.enabled": "true",
-    "recognition.detector": "yolo",
-    "recognition.embedding.model": "face_recognition_sface_2021dec.onnx",
-    "recognition.match.threshold": "0.36",
-    "recognition.match.margin": "0.05",
-    "recognition.min.votes": "3",
-    "recognition.vote.window": "4",
-    "recognition.update.interval.frames": "15",
-    "recognition.min.face.px": "80",
-    "recognition.min.sharpness": "3.0",
-    "recognition.min.brightness": "40.0",
-    "recognition.max.brightness": "225.0",
-    "recognition.enrollment.min.images": "1",
-    "recognition.enrollment.max.images": "5",
-    "recognition.db.path": "data/recognition/people.sqlite3",
-    "recognition.people.dir": "data/recognition/people",
-    "image.display.max.width": "640",
-    "update.check.timeout.seconds": "5",
-    "update.download.timeout.seconds": "600",
-    "update.github.api.url": "https://api.github.com/repos/OniAntou/Face-Recognition/releases/latest",
-    "update.require.authenticode": "false",
-    "update.trusted.signer.subject": "",
-    "update.trusted.signer.thumbprint": "",
-    "performance.ai.thread.priority": "-1",
-    "fps.smoothing.factor": "0.80",
-    "vision.brightness.threshold": "190.0",
-    "vision.highlight.ratio.threshold": "0.16",
-    "vision.aggressive.gamma": "1.35",
-    "vision.mild.gamma": "1.10",
-    "haar.min.face.size": "40",
-    "haar.default.confidence": "0.75",
-    "haar.scale.factor": "1.1",
-    "haar.min.neighbors": "7",
-    "detection.min.aspect.ratio": "0.5",
-    "detection.max.aspect.ratio": "1.6",
-    "detection.nms.iou": "0.45",
-    "detection.nms.containment": "0.85",
-    "detection.face.mean": "104.0,177.0,123.0",
-    "detection.gender.mean": "78.4263377603,87.7689143744,114.895847746",
-    "detection.face.input.size": "300",
-    "detection.gender.input.size": "227",
-    "detection.color.box": "0,255,0",
-    "detection.color.label": "0,255,255",
-}
-
-
-def _candidate_property_files() -> list[Path]:
-    import sys
-    here = Path(__file__).resolve()
-    candidates: list[Path] = []
-    # PyInstaller one-file: config bundled into _MEIPASS, exe dir for overrides
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        candidates.append(Path(meipass) / "config" / "application.properties")
-    if getattr(sys, "frozen", False):
-        candidates.append(Path(sys.executable).resolve().parent / "config" / "application.properties")
-    candidates += [
-        Path.cwd() / "config" / "application.properties",
-        here.parents[2] / "config" / "application.properties",  # project root/config
-        Path(r"C:\Users\steal\Face-Recognition\src\main\resources\application.properties"),
-    ]
-    return candidates
+from .config_loader import candidate_property_files, parse_properties
+from .settings import DEFAULTS, AppSettings, build_settings
 
 
 class AppConfig:
-    _instance: "AppConfig | None" = None
+    _instance: AppConfig | None = None
     _lock = threading.Lock()
 
     def __init__(self, props: dict[str, str] | None = None):
-        self._props: dict[str, str] = dict(_DEFAULTS)
+        self._props: dict[str, str] = dict(DEFAULTS)
         if props:
             self._props.update(props)
         else:
-            for f in _candidate_property_files():
+            for f in candidate_property_files():
                 if f.is_file():
-                    self._props.update(self._parse(f))
+                    self._props.update(parse_properties(f))
                     break
+        self.settings: AppSettings = build_settings(self._props)
 
     @classmethod
-    def get_instance(cls) -> "AppConfig":
+    def get_instance(cls) -> AppConfig:
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
@@ -137,22 +37,10 @@ class AppConfig:
         return cls._instance
 
     @classmethod
-    def reset_for_tests(cls, props: dict[str, str] | None = None) -> "AppConfig":
+    def reset_for_tests(cls, props: dict[str, str] | None = None) -> AppConfig:
         with cls._lock:
             cls._instance = cls(props or {})
         return cls._instance
-
-    @staticmethod
-    def _parse(path: Path) -> dict[str, str]:
-        out: dict[str, str] = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if "=" in line:
-                k, v = line.split("=", 1)
-                out[k.strip()] = v.strip()
-        return out
 
     def get_string(self, key: str, default: str = "") -> str:
         return self._props.get(key, default)
@@ -186,175 +74,179 @@ class AppConfig:
 
     # ---- typed shortcuts mirroring Java getters ----
     @property
-    def camera_frame_interval_ms(self) -> int: return self.get_int("camera.frame.interval.ms", 33)
+    def camera_frame_interval_ms(self) -> int: return self.settings.camera.frame_interval_ms
     @property
-    def camera_default_width(self) -> int: return self.get_int("camera.default.width", 640)
+    def camera_default_width(self) -> int: return self.settings.camera.default_width
     @property
-    def camera_default_height(self) -> int: return self.get_int("camera.default.height", 480)
+    def camera_default_height(self) -> int: return self.settings.camera.default_height
     @property
-    def detection_interval_frames(self) -> int: return self.get_int("detection.interval.frames", 5)
+    def detection_interval_frames(self) -> int: return self.settings.detection.interval_frames
     @property
-    def gender_prediction_interval(self) -> int: return self.get_int("detection.gender.prediction.interval", 30)
+    def gender_prediction_interval(self) -> int: return self.settings.gender.prediction_interval
     @property
-    def gender_warmup_interval(self) -> int: return self.get_int("detection.gender.warmup.interval", 4)
+    def gender_warmup_interval(self) -> int: return self.settings.gender.warmup_interval
     @property
-    def gender_min_votes(self) -> int: return self.get_int("detection.gender.min.votes", 3)
+    def gender_min_votes(self) -> int: return self.settings.gender.min_votes
     @property
-    def gender_min_track_confirm(self) -> int: return self.get_int("detection.gender.min.track.confirm", 2)
+    def gender_min_track_confirm(self) -> int: return self.settings.gender.min_track_confirm
     @property
-    def gender_min_confidence(self) -> float: return self.get_float("detection.gender.min.confidence", 0.70)
+    def gender_min_confidence(self) -> float: return self.settings.gender.min_confidence
     @property
-    def gender_vote_window(self) -> int: return self.get_int("detection.gender.vote.window", 5)
+    def gender_vote_window(self) -> int: return self.settings.gender.vote_window
     @property
-    def gender_min_face_px(self) -> int: return self.get_int("detection.gender.min.face.px", 56)
+    def gender_min_face_px(self) -> int: return self.settings.gender.min_face_px
     @property
-    def gender_min_sharpness(self) -> float: return self.get_float("detection.gender.min.sharpness", 3.0)
+    def gender_min_sharpness(self) -> float: return self.settings.gender.min_sharpness
     @property
-    def gender_min_brightness(self) -> float: return self.get_float("detection.gender.min.brightness", 40.0)
+    def gender_min_brightness(self) -> float: return self.settings.gender.min_brightness
     @property
-    def gender_max_brightness(self) -> float: return self.get_float("detection.gender.max.brightness", 225.0)
+    def gender_max_brightness(self) -> float: return self.settings.gender.max_brightness
     @property
-    def exposure_retune_interval(self) -> int: return self.get_int("detection.exposure.retune.interval", 120)
+    def exposure_retune_interval(self) -> int: return self.settings.camera.exposure_retune_interval
     @property
-    def min_face_size_ratio(self) -> float: return self.get_float("detection.min.face.size.ratio", 0.07)
+    def min_face_size_ratio(self) -> float: return self.settings.detection.min_face_size_ratio
     @property
-    def small_face_ratio(self) -> float: return self.get_float("detection.small.face.ratio", 0.045)
+    def small_face_ratio(self) -> float: return self.settings.detection.small_face_ratio
     @property
-    def yolo_confidence(self) -> float: return self.get_float("yolo.confidence.threshold", 0.65)
+    def yolo_confidence(self) -> float: return self.settings.detection.yolo_confidence
     @property
-    def yolo_nms(self) -> float: return self.get_float("yolo.nms.threshold", 0.45)
+    def yolo_nms(self) -> float: return self.settings.detection.yolo_nms
     @property
-    def yolo_model_file(self) -> str: return self.get_string("yolo.model.file", "yolov11n-face.onnx")
+    def yolo_model_file(self) -> str: return self.settings.detection.yolo_model_file
     @property
-    def yolo_preferred(self) -> bool: return self.get_bool("yolo.preferred", True)
+    def yolo_preferred(self) -> bool: return self.settings.detection.yolo_preferred
     @property
-    def yolo_failures_before_cooldown(self) -> int: return self.get_int("yolo.failures.before.cooldown", 3)
+    def yolo_failures_before_cooldown(self) -> int: return self.settings.detection.yolo_failures_before_cooldown
     @property
-    def yolo_cooldown_frames(self) -> int: return self.get_int("yolo.cooldown.frames", 24)
+    def yolo_cooldown_frames(self) -> int: return self.settings.detection.yolo_cooldown_frames
     @property
-    def ssd_confidence(self) -> float: return self.get_float("ssd.confidence.threshold", 0.60)
+    def ssd_confidence(self) -> float: return self.settings.detection.ssd_confidence
     @property
-    def exposure_target(self) -> float: return self.get_float("camera.exposure.target.brightness", 165.0)
+    def exposure_target(self) -> float: return self.settings.camera.exposure_target
     @property
-    def exposure_min(self) -> float: return self.get_float("camera.exposure.min.brightness", 70.0)
+    def exposure_min(self) -> float: return self.settings.camera.exposure_min
     @property
-    def exposure_drop(self) -> float: return self.get_float("camera.exposure.meaningful.drop", 10.0)
+    def exposure_drop(self) -> float: return self.settings.camera.exposure_drop
     @property
-    def exposure_settle_ms(self) -> int: return self.get_int("camera.exposure.settle.ms", 120)
+    def exposure_settle_ms(self) -> int: return self.settings.camera.exposure_settle_ms
     @property
-    def tracker_iou(self) -> float: return self.get_float("tracker.iou.threshold", 0.45)
+    def tracker_iou(self) -> float: return self.settings.detection.tracker_iou
     @property
-    def tracker_match(self) -> float: return self.get_float("tracker.match.threshold", 0.58)
+    def tracker_match(self) -> float: return self.settings.detection.tracker_match
     @property
-    def tracker_expansion(self) -> float: return self.get_float("tracker.search.expansion", 0.45)
+    def tracker_expansion(self) -> float: return self.settings.detection.tracker_expansion
     @property
-    def tracker_smoothing(self) -> float: return self.get_float("tracker.rect.smoothing", 0.60)
+    def tracker_smoothing(self) -> float: return self.settings.detection.tracker_smoothing
     @property
-    def tracker_max_missed(self) -> int: return self.get_int("tracker.max.missed.frames", 6)
+    def tracker_max_missed(self) -> int: return self.settings.detection.tracker_max_missed
     @property
     def tracker_tracked_only_grace(self) -> int:
-        return self.get_int("tracker.tracked.only.grace.frames", 12)
+        return self.settings.detection.tracker_tracked_only_grace
     @property
     def tracker_containment(self) -> float:
-        return self.get_float("tracker.containment.threshold", 0.80)
+        return self.settings.detection.tracker_containment
     @property
     def tracker_center_match(self) -> float:
-        return self.get_float("tracker.center.match.ratio", 0.90)
+        return self.settings.detection.tracker_center_match
     @property
     def tracker_center_merge(self) -> float:
-        return self.get_float("tracker.center.merge.ratio", 0.60)
+        return self.settings.detection.tracker_center_merge
     @property
     def tracker_merge_iou(self) -> float:
-        return self.get_float("tracker.merge.iou", 0.55)
+        return self.settings.detection.tracker_merge_iou
     @property
     def tracker_merge_containment(self) -> float:
-        return self.get_float("tracker.merge.containment", 0.85)
+        return self.settings.detection.tracker_merge_containment
     @property
     def recognition_enabled(self) -> bool:
-        return self.get_bool("recognition.enabled", True)
+        return self.settings.recognition.enabled
     @property
     def recognition_detector(self) -> str:
-        return self.get_string("recognition.detector", "yolo")
+        return self.settings.recognition.detector
     @property
     def recognition_embedding_model(self) -> str:
-        return self.get_string("recognition.embedding.model", "face_recognition_sface_2021dec.onnx")
+        return self.settings.recognition.embedding_model
     @property
     def recognition_match_threshold(self) -> float:
-        return self.get_float("recognition.match.threshold", 0.36)
+        return self.settings.recognition.match_threshold
     @property
     def recognition_match_margin(self) -> float:
-        return self.get_float("recognition.match.margin", 0.05)
+        return self.settings.recognition.match_margin
     @property
     def recognition_min_votes(self) -> int:
-        return self.get_int("recognition.min.votes", 3)
+        return self.settings.recognition.min_votes
     @property
     def recognition_vote_window(self) -> int:
-        return self.get_int("recognition.vote.window", 4)
+        return self.settings.recognition.vote_window
     @property
     def recognition_update_interval(self) -> int:
-        return self.get_int("recognition.update.interval.frames", 15)
+        return self.settings.recognition.update_interval
     @property
     def recognition_min_face_px(self) -> int:
-        return self.get_int("recognition.min.face.px", 80)
+        return self.settings.recognition.min_face_px
     @property
     def recognition_min_sharpness(self) -> float:
-        return self.get_float("recognition.min.sharpness", 3.0)
+        return self.settings.recognition.min_sharpness
     @property
     def recognition_min_brightness(self) -> float:
-        return self.get_float("recognition.min.brightness", 40.0)
+        return self.settings.recognition.min_brightness
     @property
     def recognition_max_brightness(self) -> float:
-        return self.get_float("recognition.max.brightness", 225.0)
+        return self.settings.recognition.max_brightness
     @property
     def recognition_enrollment_min_images(self) -> int:
-        return self.get_int("recognition.enrollment.min.images", 1)
+        return self.settings.recognition.enrollment_min_images
     @property
     def recognition_enrollment_max_images(self) -> int:
-        return self.get_int("recognition.enrollment.max.images", 5)
+        return self.settings.recognition.enrollment_max_images
     @property
     def recognition_db_path(self) -> str:
-        return self.get_string("recognition.db.path", "data/recognition/people.sqlite3")
+        return self.settings.recognition.db_path
     @property
     def recognition_people_dir(self) -> str:
-        return self.get_string("recognition.people.dir", "data/recognition/people")
+        return self.settings.recognition.people_dir
     @property
-    def display_max_width(self) -> int: return self.get_int("image.display.max.width", 640)
+    def display_max_width(self) -> int: return self.settings.ui.display_max_width
     @property
-    def update_check_timeout(self) -> int: return self.get_int("update.check.timeout.seconds", 5)
+    def update_check_timeout(self) -> int: return self.settings.update.check_timeout
     @property
-    def update_download_timeout(self) -> int: return self.get_int("update.download.timeout.seconds", 600)
+    def update_download_timeout(self) -> int: return self.settings.update.download_timeout
     @property
-    def update_api_url(self) -> str: return self.get_string("update.github.api.url", _DEFAULTS["update.github.api.url"])
+    def update_api_url(self) -> str: return self.settings.update.api_url
     @property
-    def require_authenticode(self) -> bool: return self.get_bool("update.require.authenticode", False)
+    def require_authenticode(self) -> bool: return self.settings.update.require_authenticode
     @property
-    def fps_smoothing(self) -> float: return self.get_float("fps.smoothing.factor", 0.80)
+    def fps_smoothing(self) -> float: return self.settings.detection.fps_smoothing
     @property
-    def vision_brightness_threshold(self) -> float: return self.get_float("vision.brightness.threshold", 190.0)
+    def vision_brightness_threshold(self) -> float: return self.settings.detection.vision_brightness_threshold
     @property
-    def vision_highlight_ratio(self) -> float: return self.get_float("vision.highlight.ratio.threshold", 0.16)
+    def vision_highlight_ratio(self) -> float: return self.settings.detection.vision_highlight_ratio
     @property
-    def vision_aggressive_gamma(self) -> float: return self.get_float("vision.aggressive.gamma", 1.35)
+    def vision_aggressive_gamma(self) -> float: return self.settings.detection.vision_aggressive_gamma
     @property
-    def vision_mild_gamma(self) -> float: return self.get_float("vision.mild.gamma", 1.10)
+    def vision_mild_gamma(self) -> float: return self.settings.detection.vision_mild_gamma
     @property
-    def haar_min_face_size(self) -> int: return self.get_int("haar.min.face.size", 40)
+    def haar_min_face_size(self) -> int: return self.settings.detection.haar_min_face_size
     @property
-    def haar_default_confidence(self) -> float: return self.get_float("haar.default.confidence", 0.75)
+    def haar_default_confidence(self) -> float: return self.settings.detection.haar_default_confidence
     @property
-    def haar_scale_factor(self) -> float: return self.get_float("haar.scale.factor", 1.1)
+    def haar_scale_factor(self) -> float: return self.settings.detection.haar_scale_factor
     @property
-    def haar_min_neighbors(self) -> int: return self.get_int("haar.min.neighbors", 7)
+    def haar_min_neighbors(self) -> int: return self.settings.detection.haar_min_neighbors
     @property
-    def min_aspect_ratio(self) -> float: return self.get_float("detection.min.aspect.ratio", 0.5)
+    def min_aspect_ratio(self) -> float: return self.settings.detection.min_aspect_ratio
     @property
-    def max_aspect_ratio(self) -> float: return self.get_float("detection.max.aspect.ratio", 1.6)
+    def max_aspect_ratio(self) -> float: return self.settings.detection.max_aspect_ratio
     @property
-    def detection_nms_iou(self) -> float: return self.get_float("detection.nms.iou", 0.45)
+    def detection_nms_iou(self) -> float: return self.settings.detection.nms_iou
     @property
     def detection_nms_containment(self) -> float:
-        return self.get_float("detection.nms.containment", 0.85)
+        return self.settings.detection.nms_containment
     @property
-    def face_input_size(self) -> int: return self.get_int("detection.face.input.size", 300)
+    def face_input_size(self) -> int: return self.settings.detection.face_input_size
     @property
-    def gender_input_size(self) -> int: return self.get_int("detection.gender.input.size", 227)
+    def gender_input_size(self) -> int: return self.settings.gender.input_size
+    @property
+    def gender_input_mean(self) -> float: return self.settings.gender.input_mean
+    @property
+    def gender_input_std(self) -> float: return self.settings.gender.input_std

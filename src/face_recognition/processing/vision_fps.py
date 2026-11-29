@@ -14,8 +14,7 @@ def estimate_brightness(frame: np.ndarray) -> float:
     return float(np.mean(gray))
 
 
-def is_likely_overexposed(frame: np.ndarray, cfg: AppConfig | None = None) -> bool:
-    cfg = cfg or AppConfig.get_instance()
+def is_likely_overexposed(frame: np.ndarray, cfg: AppConfig) -> bool:
     gray = frame if len(frame.shape) == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     mean = float(np.mean(gray))
     _, mask = cv2.threshold(gray, 245, 255, cv2.THRESH_BINARY)
@@ -31,8 +30,7 @@ def _ensure_bgr(frame: np.ndarray) -> np.ndarray:
     return frame
 
 
-def prepare_for_face_detection(frame: np.ndarray, cfg: AppConfig | None = None) -> np.ndarray:
-    cfg = cfg or AppConfig.get_instance()
+def prepare_for_face_detection(frame: np.ndarray, cfg: AppConfig) -> np.ndarray:
     try:
         bgr = _ensure_bgr(frame)
         over = is_likely_overexposed(bgr, cfg)

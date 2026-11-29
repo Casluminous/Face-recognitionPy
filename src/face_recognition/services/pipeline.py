@@ -12,8 +12,8 @@ from .tracker import FaceTracker, compute_containment, compute_iou
 
 class DetectionPipeline:
     def __init__(self, yolo=None, ssd=None, haar=None, tracker: FaceTracker | None = None,
-                 cfg: AppConfig | None = None):
-        self.cfg = cfg or AppConfig.get_instance()
+                 *, cfg: AppConfig):
+        self.cfg = cfg
         self.yolo = yolo
         self.ssd = ssd
         self.haar = haar

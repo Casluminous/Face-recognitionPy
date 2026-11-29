@@ -71,8 +71,7 @@ def verify_signature(path: Path, subject: str = "", thumbprint: str = "") -> tup
         return False, str(e)
 
 
-def verify_downloaded_file(path: Path, expected_hash: str, cfg: AppConfig | None = None) -> tuple[bool, str]:
-    cfg = cfg or AppConfig.get_instance()
+def verify_downloaded_file(path: Path, expected_hash: str, cfg: AppConfig) -> tuple[bool, str]:
     if path.suffix.lower() != ".exe":
         return False, "Not an exe file"
     if not verify_checksum(path, expected_hash):
@@ -100,8 +99,8 @@ def parse_checksum(content: str, exe_name: str) -> str:
 
 
 class UpdateService:
-    def __init__(self, cfg: AppConfig | None = None):
-        self.cfg = cfg or AppConfig.get_instance()
+    def __init__(self, cfg: AppConfig):
+        self.cfg = cfg
         self.update_available = False
         self.download_url = ""
         self.expected_checksum = ""

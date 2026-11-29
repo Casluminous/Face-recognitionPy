@@ -1,8 +1,50 @@
-"""GenderClassifier + GenderCacheManager — port of Java versions."""
+"""GenderClassifier + GenderCacheManager — port of Java versions.
+
+Classification runs on InsightFace's ``genderage.onnx``: two gender logits
+plus a normalized age. InsightFace maps ``argmax(logits[:2]) == 1`` to
+``'M'``, so index 0 is Female and index 1 is Male.
+"""
 from __future__ import annotations
 
 import math
 from collections import OrderedDict, deque
+from collections.abc import Sequence
+
+GENDERAGE_FEMALE_INDEX = 0
+GENDERAGE_MALE_INDEX = 1
+
+
+def softmax_pair(a: float, b: float) -> tuple[float, float]:
+    """Numerically stable softmax over two logits."""
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return (float("nan"), float("nan"))
+    m = max(a, b)
+    ea, eb = math.exp(a - m), math.exp(b - m)
+    total = ea + eb
+    if total <= 0.0:
+        return (0.0, 0.0)
+    return (ea / total, eb / total)
+
+
+def classify_genderage(logits: Sequence[float] | None, min_conf: float = 0.70) -> tuple[str, str]:
+    """Map a ``genderage.onnx`` output ``[female, male, age]`` to a label.
+
+    Returns the same ``(label, percent)`` shape as :func:`classify`, with
+    ``("Unknown", "")`` for malformed or non-finite logits.
+    """
+    if logits is None or len(logits) < 2:
+        return ("Unknown", "")
+    try:
+        female_l = float(logits[GENDERAGE_FEMALE_INDEX])
+        male_l = float(logits[GENDERAGE_MALE_INDEX])
+    except (TypeError, ValueError):
+        return ("Unknown", "")
+    if not (math.isfinite(female_l) and math.isfinite(male_l)):
+        return ("Unknown", "")
+    female, male = softmax_pair(female_l, male_l)
+    if not (math.isfinite(male) and math.isfinite(female)):
+        return ("Unknown", "")
+    return classify(male, female, min_conf)
 
 
 def classify(male: float, female: float, min_conf: float) -> tuple[str, str]:

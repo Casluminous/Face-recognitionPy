@@ -45,9 +45,9 @@ class FrameResult:
 
 
 class FrameProcessor:
-    def __init__(self, pipeline: DetectionPipeline, face_service: FaceDetectorService | None = None,
-                 cfg: AppConfig | None = None, recognition: RecognitionService | None = None):
-        self.cfg = cfg or AppConfig.get_instance()
+    def __init__(self, pipeline: DetectionPipeline, face_service: FaceDetectorService | None,
+                 cfg: AppConfig, recognition: RecognitionService | None = None):
+        self.cfg = cfg
         self.pipeline = pipeline
         self.face_service = face_service
         self.recognition = recognition

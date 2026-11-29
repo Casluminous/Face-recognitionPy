@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 import cv2
@@ -22,6 +23,9 @@ class SsdFaceDetector(FaceDetector):
         self._conf = float(confidence)
         self._size = int(input_size)
         self._mean = mean
+        # cv2.dnn.Net is stateful (setInput/forward) and the same instance is
+        # shared by inference and the enrollment dialog; serialise access.
+        self._lock = threading.Lock()
         self._net = None
         try:
             self._net = cv2.dnn.readNetFromCaffe(str(config_path), str(model_path))
@@ -43,8 +47,9 @@ class SsdFaceDetector(FaceDetector):
         H, W = frame.shape[:2]
         blob = cv2.dnn.blobFromImage(frame, 1.0, (self._size, self._size),
                                      self._mean, swapRB=False, crop=False)
-        self._net.setInput(blob)
-        dets = self._net.forward()
+        with self._lock:
+            self._net.setInput(blob)
+            dets = self._net.forward()
         out: list[FaceDetection] = []
         for i in range(dets.shape[2]):
             conf = float(dets[0, 0, i, 2])
@@ -67,6 +72,9 @@ class HaarFaceDetector(FaceDetector):
         self._scale = float(scale_factor)
         self._neighbors = int(min_neighbors)
         self._min_size = int(min_size)
+        # CascadeClassifier is not documented as thread-safe; the pipeline and
+        # the enrollment dialog share this instance.
+        self._lock = threading.Lock()
         self._clf = cv2.CascadeClassifier(str(cascade_path))
         if self._clf.empty():
             log.error("Haar cascade not loaded: %s", cascade_path)
@@ -79,8 +87,9 @@ class HaarFaceDetector(FaceDetector):
         if not self.is_available() or frame is None or frame.size == 0:
             return []
         gray = frame if len(frame.shape) == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        rects = self._clf.detectMultiScale(gray, self._scale, self._neighbors,
-                                           0, (self._min_size, self._min_size))
+        with self._lock:
+            rects = self._clf.detectMultiScale(gray, self._scale, self._neighbors,
+                                               0, (self._min_size, self._min_size))
         out = []
         for (x, y, w, h) in rects:
             if self._conf >= self.confidence_threshold():

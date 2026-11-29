@@ -1,0 +1,30 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      # requirements.lock is a pip-freeze snapshot of the validated venv (runtime
+      # deps plus pytest/ruff/mypy); the project itself is installed below.
+      - name: Install locked dependencies
+        run: pip install -r requirements.lock
+
+      - name: Install project (no deps)
+        run: pip install -e . --no-deps
+
+      # Same gate as local: repo-wide ruff baseline (35), lint + mypy on the four
+      # refactored modules, then the full pytest suite. check.ps1 falls back to
+      # the python/ruff on PATH because the runner has no .venv.
+      - name: Quality gate (scripts/check.ps1)
+        run: powershell -ExecutionPolicy Bypass -File scripts/check.ps1
+        env:
+          QT_QPA_PLATFORM: offscreen
