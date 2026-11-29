@@ -29,11 +29,11 @@ class EnrollmentItem:
 
 class EnrollmentService:
     def __init__(self, repository: PersonRepository, embedder: FaceEmbeddingService,
-                 detector: FaceDetector | None, cfg: AppConfig | None = None):
+                 detector: FaceDetector | None, cfg: AppConfig):
         self.repository = repository
         self.embedder = embedder
         self.detector = detector
-        self.cfg = cfg or AppConfig.get_instance()
+        self.cfg = cfg
 
     @property
     def available(self) -> bool:

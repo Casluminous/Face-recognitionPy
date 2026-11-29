@@ -111,10 +111,10 @@ class IdentityVoteCache:
 
 class RecognitionService:
     def __init__(self, embedder: FaceEmbeddingService, repository: PersonRepository,
-                 cfg: AppConfig | None = None):
+                 cfg: AppConfig):
         self.embedder = embedder
         self.repository = repository
-        self.cfg = cfg or AppConfig.get_instance()
+        self.cfg = cfg
         self.cache = IdentityVoteCache(self.cfg.recognition_vote_window,
                                        self.cfg.recognition_min_votes)
         self._rows: list[PersonEmbedding] | None = None

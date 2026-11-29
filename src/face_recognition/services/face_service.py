@@ -94,8 +94,8 @@ def crop_quality_ok(face: np.ndarray, size: int, min_sharpness: float,
 
 class FaceDetectorService:
     def __init__(self, ssd_model: str, ssd_config: str, gender_model: str,
-                 cfg: AppConfig | None = None, confidence: float = 0.35):
-        self.cfg = cfg or AppConfig.get_instance()
+                 cfg: AppConfig, confidence: float = 0.35):
+        self.cfg = cfg
         self._conf = float(confidence)
         self._lock = threading.Lock()
         self.face_net = cv2.dnn.readNetFromCaffe(ssd_config, ssd_model)

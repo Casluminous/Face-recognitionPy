@@ -105,8 +105,8 @@ def _to_gray(frame: np.ndarray) -> np.ndarray:
 
 
 class FaceTracker:
-    def __init__(self, cfg: AppConfig | None = None):
-        self.cfg = cfg or AppConfig.get_instance()
+    def __init__(self, cfg: AppConfig):
+        self.cfg = cfg
         self._tracks: list[_Track] = []
         self._next_id = 1
         self._lock = threading.Lock()

@@ -33,8 +33,8 @@ class EmbeddingResult:
 
 
 class FaceEmbeddingService:
-    def __init__(self, model_path: str | Path, cfg: AppConfig | None = None):
-        self.cfg = cfg or AppConfig.get_instance()
+    def __init__(self, model_path: str | Path, cfg: AppConfig):
+        self.cfg = cfg
         self.model_path = Path(model_path)
         self._lock = threading.Lock()
         self._recognizer = None

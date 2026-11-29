@@ -17,8 +17,8 @@ log = logging.getLogger(__name__)
 
 
 class CameraManager:
-    def __init__(self, cfg: AppConfig | None = None):
-        self.cfg = cfg or AppConfig.get_instance()
+    def __init__(self, cfg: AppConfig):
+        self.cfg = cfg
         self.cap: cv2.VideoCapture | None = None
         self._active = False
         self._thread: threading.Thread | None = None
