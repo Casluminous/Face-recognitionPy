@@ -10,7 +10,6 @@ RECOGNITION_DIR = Path("data") / "models" / "recognition"
 HAAR_DIR = Path("data") / "haarcascade"
 
 YOLO_FILE = "yolov11n-face.onnx"
-YOLO_FALLBACK_FILE = "yolov8n-face.onnx"
 SSD_MODEL = "res10_300x300_ssd_iter_140000.caffemodel"
 SSD_CONFIG = "deploy.prototxt"
 GENDER_MODEL = "gender_net.caffemodel"
@@ -45,11 +44,6 @@ class ModelPaths:
         for c in candidates:
             if cls._has_complete(c, requested):
                 return cls(c, requested)
-        # Safe rollback: if the configured model is absent, use the old YOLOv8 model.
-        if requested != YOLO_FALLBACK_FILE:
-            for c in candidates:
-                if cls._has_complete(c, YOLO_FALLBACK_FILE):
-                    return cls(c, YOLO_FALLBACK_FILE)
         for c in candidates:
             if c.is_dir():
                 return cls(c, requested)

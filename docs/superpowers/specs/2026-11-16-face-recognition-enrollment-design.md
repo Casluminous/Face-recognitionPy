@@ -1,20 +1,20 @@
-# Thiết kế: Nhận diện khuôn mặt 1:N bằng YOLOv8-face + SFace
+# Thiết kế: Nhận diện khuôn mặt 1:N bằng YOLO11-face + SFace
 
 - Ngày: 2026-11-16
 - Trạng thái: Approved
 - Phạm vi: thêm tính năng enrollment + nhận diện danh tính vào ứng dụng desktop hiện có
-- Quyết định model: YOLOv8-face + SFace, không train lại YOLO
+- Quyết định model: YOLO11-face + SFace, không train lại YOLO
 
 ## 1. Bối cảnh
 
 Ứng dụng hiện có:
 
-- Phát hiện khuôn mặt bằng YOLOv8-face, SSD ResNet-10, Haar Cascade.
+- Phát hiện khuôn mặt bằng YOLO11-face, SSD ResNet-10, Haar Cascade.
 - Theo dõi khuôn mặt bằng IoU, containment, khoảng cách tâm và template matching.
 - Phân loại giới tính bằng CaffeNet.
 - Giao diện PySide6, xử lý ảnh tĩnh và webcam.
 
-Ứng dụng chưa có khả năng nhận diện danh tính. YOLOv8-face hiện tại trả về hộp khuôn mặt; một số biến thể có thêm 5 landmark, nhưng model đang dùng chỉ trả bbox. Vì vậy tính năng mới dùng YOLO để phát hiện, tùy chọn dùng landmark nếu detector cung cấp, và dùng SFace để tạo embedding so khớp.
+Ứng dụng chưa có khả năng nhận diện danh tính. YOLO11-face hiện tại trả về hộp khuôn mặt; một số biến thể có thêm 5 landmark, nhưng model đang dùng chỉ trả bbox. Vì vậy tính năng mới dùng YOLO để phát hiện, tùy chọn dùng landmark nếu detector cung cấp, và dùng SFace để tạo embedding so khớp.
 
 ## 2. Mục tiêu
 
@@ -43,7 +43,7 @@
 | Nguồn nhận diện | Ảnh tĩnh + webcam |
 | Thông tin người | Tên bắt buộc; Mã và Ghi chú tùy chọn |
 | Khi không đủ giống | Hiển thị `Unknown`, không đoán người gần nhất |
-| Detector cho recognition | YOLOv8-face nếu có; fallback SSD + crop vuông |
+| Detector cho recognition | YOLO11-face nếu có; fallback SSD + crop vuông |
 | Embedding | SFace 2021dec, 128-d |
 | Lưu trữ | SQLite + ảnh gốc cục bộ |
 | Train lại model | Không |
@@ -107,7 +107,7 @@
 - Nếu detector trả về 5 landmark (YOLO keypoint model hoặc detector khác), tạo face row 15 phần tử:
   `[x, y, w, h, lx1, ly1, ..., lx5, ly5]`
 - Gọi `FaceRecognizerSF.alignCrop(image, face_row)` để có ảnh 112×112.
-- Các model YOLO11/YOLOv8-face hiện tại chỉ trả bbox, nên mặc định:
+- Model YOLO11-face hiện tại chỉ trả bbox, nên mặc định:
   - Crop vuông quanh bbox, padding 30%.
   - Resize về 112×112.
   - Vẫn tạo embedding nhưng đánh dấu `alignment=fallback`.

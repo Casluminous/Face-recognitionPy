@@ -13,12 +13,12 @@ def _rows():
 
 def test_write_faces_csv_content(tmp_path):
     p = tmp_path / "faces.csv"
-    n = write_faces_csv(p, _rows(), "YOLOv8", "2026-10-01T08:00:00+07:00")
+    n = write_faces_csv(p, _rows(), "YOLO11", "2026-10-01T08:00:00+07:00")
     assert n == 2
     with open(p, newline="", encoding="utf-8") as f:
         data = list(csv.reader(f))
     assert data[0] == list(CSV_HEADER)
-    assert data[1][1:] == ["1", "An (A01)", "Male 82%", "0.9100", "YOLOv8", "100", "120", "80", "80"]
+    assert data[1][1:] == ["1", "An (A01)", "Male 82%", "0.9100", "YOLO11", "100", "120", "80", "80"]
     assert data[2][2] == "Unknown"
     assert data[2][3] == ""  # no gender yet
 

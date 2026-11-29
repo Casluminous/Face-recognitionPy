@@ -19,8 +19,6 @@ def infer_engine_name(model_path: str | Path) -> str:
     name = Path(model_path).name.lower()
     if "yolov11" in name or "yolo11" in name:
         return "YOLO11"
-    if "yolov8" in name:
-        return "YOLOv8"
     return "YOLO"
 
 

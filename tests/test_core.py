@@ -82,7 +82,6 @@ def test_yolo_model_selection_and_engine_labels(tmp_path):
     mp = ModelPaths(tmp_path, "yolov11n-face.onnx")
     assert mp.yolo_path == tmp_path / "models" / "face" / "yolov11n-face.onnx"
     assert infer_engine_name("yolov11n-face.onnx") == "YOLO11"
-    assert infer_engine_name("yolov8n-face.onnx") == "YOLOv8"
     assert infer_engine_name("custom-face.onnx") == "YOLO"
 
 
